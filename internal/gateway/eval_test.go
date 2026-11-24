@@ -110,3 +110,44 @@ func TestEvalReportsLeaksWhenInspectionIsOff(t *testing.T) {
 	}
 	t.Logf("control: %d of %d injected values leaked with inspection off (expected)", rep.Leaked, rep.Injected)
 }
+
+// The same zero-leak / zero-alteration property for MCP tool results (JSON and SSE), both revisions.
+func TestEvalMCPZeroLeakZeroAlteration(t *testing.T) {
+	for _, rev := range []string{"2026-07-28", "2025-11-25"} {
+		t.Run(rev, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "gt.jsonl")
+			gtw, err := groundtruth.NewWriter(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := mock.New(mock.Config{DefaultGap: "none", GroundTruth: gtw, MCPDefaultVersion: rev})
+			r, _ := startAPI(t, srv.Handler(), func(c *config.Config) {
+				c.Policy.File = withPolicyFile(t, redactPolicy)
+				u := c.Upstreams["mock"]
+				c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+				c.Agents[0].MCPTools = []string{"crm/*"}
+			})
+			rep, err := eval.RunMCP(context.Background(), eval.MCPConfig{
+				Target: r.dataURL, Key: r.key, Revision: rev, Calls: evalStreams(1500), Concurrency: 32, SSEFrac: 0.5, BenignFrac: 0.2, Seed: 11,
+				GroundTruth: func([]string) (map[string]*groundtruth.Stream, error) {
+					if err := gtw.Flush(); err != nil {
+						return nil, err
+					}
+					return groundtruth.Load(path)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("mcp %s: %d calls, %d injected values %v, leaked %d, altered %d, failed %v", rev, rep.Streams, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed)
+			if out := os.Getenv("TW_EVAL_OUT"); out != "" {
+				b, _ := json.MarshalIndent(rep, "", "  ")
+				_ = os.MkdirAll(out, 0o755)
+				_ = os.WriteFile(filepath.Join(out, "mcp-"+rev+".json"), b, 0o644)
+			}
+			if rep.Injected == 0 || !rep.OK() {
+				t.Fatalf("leaked=%d (%v) altered=%d (%v) failed=%v", rep.Leaked, rep.LeakedStreams, rep.Altered, rep.AlteredStreams, rep.Failed)
+			}
+		})
+	}
+}
