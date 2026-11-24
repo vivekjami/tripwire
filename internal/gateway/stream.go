@@ -252,7 +252,9 @@ type pump struct {
 
 	// inspection (nil when disabled)
 	insp      inspect.StreamInspector
-	responses bool // the Responses protocol: no [DONE]; a terminal event ends the stream
+	cur       sse.Event    // the event being processed (see emitter)
+	emitV     inspect.Emit // the pump's single Emit callback
+	responses bool         // the Responses protocol: no [DONE]; a terminal event ends the stream
 	rec       *decisionLog
 	mu        sync.Mutex // serializes the loop and the max-hold timer
 	timer     *time.Timer
@@ -471,27 +473,34 @@ func (p *pump) handle(ev sse.Event, err error, recvd time.Time) bool {
 // are forwarded as the exact bytes received; rewritten and synthesized events are
 // framed afresh (keeping the event: and id: fields of the original).
 func (p *pump) emitter(ev sse.Event) inspect.Emit {
-	return func(k inspect.EmitKind, data []byte) {
-		if p.broken {
-			return
-		}
-		var err error
-		switch k {
-		case inspect.Verbatim:
-			err = p.write(ev.Raw)
-		case inspect.Rewritten:
-			p.obuf = frameEvent(p.obuf[:0], ev.Type, ev.ID, data)
-			err = p.write(p.obuf)
-		default:
-			p.obuf = frameEvent(p.obuf[:0], nil, nil, data)
-			err = p.write(p.obuf)
-		}
-		if err != nil {
-			p.broken = true
-			return
-		}
-		p.dirty = true
+	p.cur = ev // the callback is used immediately and never outlives this event
+	if p.emitV == nil {
+		p.emitV = p.emitCurrent // one method value per pump: a closure per event would allocate
 	}
+	return p.emitV
+}
+
+func (p *pump) emitCurrent(k inspect.EmitKind, data []byte) {
+	if p.broken {
+		return
+	}
+	ev := &p.cur
+	var err error
+	switch k {
+	case inspect.Verbatim:
+		err = p.write(ev.Raw)
+	case inspect.Rewritten:
+		p.obuf = frameEvent(p.obuf[:0], ev.Type, ev.ID, data)
+		err = p.write(p.obuf)
+	default:
+		p.obuf = frameEvent(p.obuf[:0], nil, nil, data)
+		err = p.write(p.obuf)
+	}
+	if err != nil {
+		p.broken = true
+		return
+	}
+	p.dirty = true
 }
 
 func frameEvent(dst, typ, id, data []byte) []byte {

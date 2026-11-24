@@ -482,11 +482,16 @@ func (c *ChatInspector) Finish(emit Emit) Verdict {
 // HeldSince reports the oldest time at which some stream began holding bytes.
 func (c *ChatInspector) HeldSince() (time.Time, bool) {
 	var oldest time.Time
-	for _, cs := range c.choices {
-		for _, ts := range c.streams(cs) {
-			if ts.st.Held() > 0 && (oldest.IsZero() || ts.held.Before(oldest)) {
-				oldest = ts.held
-			}
+	see := func(ts *textStream) {
+		if ts.st.Held() > 0 && (oldest.IsZero() || ts.held.Before(oldest)) {
+			oldest = ts.held
+		}
+	}
+	for _, cs := range c.choices { // no slice building: this runs once per event
+		see(&cs.content)
+		see(&cs.refusal)
+		for _, t := range cs.tools {
+			see(&t.args)
 		}
 	}
 	return oldest, !oldest.IsZero()
