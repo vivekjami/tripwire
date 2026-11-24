@@ -183,40 +183,67 @@ func TestMidStreamBlockProtocol(t *testing.T) {
 	}
 }
 
-func TestMaxHoldReleasesHeldTextWhenTheUpstreamStalls(t *testing.T) {
+// stalledStream serves one event and then stalls; it returns what the client saw within d.
+func stalledStream(t *testing.T, first string, maxHold, d time.Duration, want string) (seen string, elapsed time.Duration) {
+	t.Helper()
 	stall := make(chan struct{})
-	defer close(stall)
+	t.Cleanup(func() { close(stall) })
 	up := http.HandlerFunc(func(w http.ResponseWriter, rq *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, sseJSON("total 4111 1111 11"))
+		io.WriteString(w, sseJSON(first))
 		w.(http.Flusher).Flush()
 		select {
 		case <-stall:
 		case <-rq.Context().Done():
 		}
 	})
-	r, _ := startAPI(t, up, func(c *config.Config) { c.Inspect.MaxHold = 150 * time.Millisecond })
+	r, _ := startAPI(t, up, func(c *config.Config) { c.Inspect.MaxHold = maxHold })
 	resp := streamPost(t, r, streamReq)
 	defer resp.Body.Close()
 	br := bufio.NewReader(resp.Body)
-	var seen strings.Builder
+	var sb strings.Builder
 	start := time.Now()
-	for time.Since(start) < 2*time.Second {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			break
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			line, err := br.ReadString('\n')
+			sb.WriteString(line)
+			if err != nil || (want != "" && strings.Contains(sb.String(), want)) {
+				return
+			}
 		}
-		seen.WriteString(line)
-		if strings.Contains(seen.String(), "1111 11") {
-			break
-		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		resp.Body.Close()
+		<-done
 	}
-	elapsed := time.Since(start)
-	if got := streamContent(seen.String()); got != "total 4111 1111 11" {
-		t.Fatalf("held text was not released by the timer: %q (after %v)", got, elapsed)
+	return sb.String(), time.Since(start)
+}
+
+// The max-hold timer (AMD-033): a stalled SECRET is redacted at the timer (its tail, if it ever
+// arrives, is swallowed); the client does not wait for the upstream.
+func TestMaxHoldRedactsAStalledSecretAtTheTimer(t *testing.T) {
+	seen, elapsed := stalledStream(t, "key AKIAIOSFO", 150*time.Millisecond, 2*time.Second, "REDACTED")
+	if got := streamContent(seen); got != "key [REDACTED:SECRET.AWS_ACCESS_KEY]" {
+		t.Fatalf("client text %q after %v", got, elapsed)
 	}
 	if elapsed < 100*time.Millisecond || elapsed > 1500*time.Millisecond {
-		t.Fatalf("released after %v, expected about max_hold (150ms)", elapsed)
+		t.Fatalf("redacted after %v, expected about max_hold (150ms)", elapsed)
+	}
+	if strings.Contains(seen, "AKIA") {
+		t.Fatalf("part of the key reached the client: %s", seen)
+	}
+}
+
+// ... whereas a stalled NUMBER is never released by the timer: the digits seen so far could be the
+// first half of a card, and releasing them would leave the rest to arrive in clear (AMD-033).
+func TestMaxHoldNeverReleasesAStalledNumber(t *testing.T) {
+	seen, _ := stalledStream(t, "total 4111 1111 11", 100*time.Millisecond, 900*time.Millisecond, "1111")
+	if got := streamContent(seen); got != "total " {
+		t.Fatalf("a live card-number candidate was released by the timer: %q", got)
 	}
 }
 

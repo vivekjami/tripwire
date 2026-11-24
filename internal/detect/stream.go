@@ -102,6 +102,10 @@ type Stream struct {
 	inBlock bool
 	blk     blockState
 
+	// cont is set when the max-hold timer cut a secret short: the bytes that continue it are
+	// swallowed (they belong to a value that has already been replaced or blocked).
+	cont *truncSecret
+
 	blocked bool
 	// Dets accumulates final detections (absolute offsets). The caller may truncate it.
 	Dets []Detection
@@ -130,6 +134,7 @@ func (s *Stream) Reset(dec Decider) {
 	s.dec = dec
 	s.pending, s.ring, s.Dets = s.pending[:0], s.ring[:0], s.Dets[:0]
 	s.base, s.prevAlnum, s.prevDigit, s.inBlock, s.blocked, s.HeldMax = 0, false, false, false, false, 0
+	s.cont = nil
 	s.blk = blockState{tail: s.blk.tail[:0]}
 }
 
@@ -144,8 +149,29 @@ func (s *Stream) Feed(p []byte, out []byte) ([]byte, error) {
 	if s.blocked {
 		return out, ErrBlocked
 	}
+	if s.cont != nil {
+		p = s.swallowContinuation(p)
+	}
 	s.pending = append(s.pending, p...)
 	return s.drain(out, false)
+}
+
+// swallowContinuation drops the leading bytes of p that continue a secret the timer cut short.
+func (s *Stream) swallowContinuation(p []byte) []byte {
+	c := s.cont
+	n := 0
+	for n < len(p) && n < c.remain && c.set[p[n]] {
+		n++
+	}
+	c.remain -= n
+	s.base += n
+	if n < len(p) || c.remain == 0 { // something else follows (or the format cannot be longer): the secret is over
+		s.cont = nil
+	}
+	if n > 0 {
+		s.prevAlnum, s.prevDigit = true, false
+	}
+	return p[n:]
 }
 
 // Flush ends the text: everything held is evaluated as final and released.
@@ -163,16 +189,26 @@ func (s *Stream) Flush(out []byte) ([]byte, error) {
 	return out, nil
 }
 
-// ForceResolve implements the max-hold timer: held candidates older than
-// max_hold are evaluated as if the text ended here and released. Unlike Flush it
-// does not end the stream; later text starts fresh after the forced boundary
-// (a candidate that straddles the boundary is no longer recognised: this is the
-// documented price of bounding latency when the upstream stalls mid-candidate).
+// ForceResolve implements the max-hold timer. It releases what can no longer matter and
+// never releases what could still become (or leak the rest of) a strict-tier value:
+//
+//   - a prefix secret or JWT whose literal is complete and whose body is cut off is redacted
+//     as a match over what was received, and the bytes that continue it are swallowed as they
+//     arrive (a token cut by a stall must not leak its tail);
+//   - a partly matched literal, a live run of digits, a live IBAN and a private-key header stay
+//     held (at most a few dozen bytes), because releasing them would let the rest of the value
+//     through in clear: an upstream that pauses mid-number must not be able to defeat redaction.
+//
+// Unlike Flush it does not end the stream. (AMD-033: this replaces "resolve as-is", which the
+// stall evaluation showed leaked 11 % of cut secrets and every number cut mid-run.)
 func (s *Stream) ForceResolve(out []byte) ([]byte, error) {
 	if s.blocked {
 		return out, ErrBlocked
 	}
-	return s.drain(out, true)
+	s.sc.force = true
+	out, err := s.drain(out, true)
+	s.sc.force = false
+	return out, err
 }
 
 func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
@@ -208,6 +244,10 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 					n := len(out)
 					out = RenderReplacement(out, d.Class, dec.Style, s.pending[d.Start:d.End])
 					s.notify(out[n:])
+				}
+				if s.sc.trunc.ok && s.sc.trunc.end == d.End && s.sc.trunc.remain > 0 {
+					tc := s.sc.trunc
+					s.cont = &tc // the secret continues after the cut: swallow its tail as it arrives
 				}
 			default:
 				out = s.put(out, s.pending[d.Start:d.End])

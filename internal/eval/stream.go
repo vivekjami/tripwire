@@ -43,6 +43,8 @@ type StreamConfig struct {
 	GroundTruth func(ids []string) (map[string]*groundtruth.Stream, error)
 	// Strict also proves nothing outside an injected value was altered (label-style redaction only).
 	Strict bool
+	// Spec, when set, may adjust the mock control document of stream i (faults, chunking...).
+	Spec func(i int, spec map[string]any, r *rand.Rand)
 	// Dump, when set, receives the raw SSE bytes the client got for each stream (debugging).
 	Dump   func(id string, raw []byte)
 	Client *http.Client
@@ -226,6 +228,9 @@ func runOne(ctx context.Context, c StreamConfig, i int) outcome {
 			inj = append(inj, map[string]any{"class": c.Classes[r.IntN(len(c.Classes))], "count": 1 + r.IntN(2)})
 		}
 		spec["inject"] = inj
+	}
+	if c.Spec != nil {
+		c.Spec(i, spec, r)
 	}
 	ctl, _ := json.Marshal(spec)
 	var body []byte

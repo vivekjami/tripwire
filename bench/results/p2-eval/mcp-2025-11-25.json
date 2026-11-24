@@ -1,0 +1,24 @@
+{
+  "streams": 100000,
+  "completed": 100000,
+  "injected_values": 120495,
+  "injected_by_class": {
+    "FIN.IBAN": 13031,
+    "GOV.IN_AADHAAR": 13399,
+    "GOV.US_SSN": 13375,
+    "PCI.PAN": 13443,
+    "SECRET.AWS_ACCESS_KEY": 13485,
+    "SECRET.GITHUB_TOKEN": 13483,
+    "SECRET.GOOGLE_API": 13685,
+    "SECRET.SLACK": 13437,
+    "SECRET.STRIPE": 13157
+  },
+  "leaked_values": 0,
+  "benign_streams": 19741,
+  "altered_streams": 0,
+  "streams_by_chunking": {
+    "mcp-2025-11-25": 100000
+  },
+  "seconds": 0,
+  "streams_per_second": 0
+}

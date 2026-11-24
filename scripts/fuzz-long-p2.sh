@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Phase 2 exit criterion: FuzzStreamScanner >= 30 minutes, every other Phase 2 fuzz target >= 10 minutes,
-# no findings. Four lanes run side by side (8 cores: -parallel 2 each); results land in
+# no findings (the max-hold timer property FuzzForceResolveNeverLeaks included). Five lanes run side by side (8 cores: -parallel 2 each); results land in
 # bench/fuzz/<date>-p2/<target>.log and summary.txt.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SHORT="${FUZZTIME:-10m}"; LONG="${FUZZTIME_LONG:-30m}"
-OUT="$ROOT/bench/fuzz/$(date -u +%Y%m%d)-p2"; mkdir -p "$OUT"
+OUT="$ROOT/bench/fuzz/$(date -u +%Y%m%d)-p2${OUT_SUFFIX:-}"; mkdir -p "$OUT"
 cd "$ROOT"
 : >"$OUT/summary.txt"
 run() { # pkg target duration
@@ -19,5 +19,6 @@ run() { # pkg target duration
 ( run detect FuzzDetectVsReference "$SHORT"; run inspect FuzzChatInspector "$SHORT"; run inspect FuzzResponsesInspector "$SHORT" ) &
 ( run inspect FuzzChatSurrogateSplits "$SHORT"; run mcp FuzzParseMessage "$SHORT"; run mcp FuzzMCPHeaderBody "$SHORT" ) &
 ( run policy FuzzPolicyParse "$SHORT"; run validate FuzzValidatorsVsReference "$SHORT"; run validate FuzzValidatorsNeverPanic "$SHORT" ) &
+( run detect FuzzForceResolveNeverLeaks "$SHORT" ) &
 wait
 cat "$OUT/summary.txt"

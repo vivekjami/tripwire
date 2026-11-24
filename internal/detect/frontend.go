@@ -151,9 +151,10 @@ func isAlnumByte(b byte) bool {
 func (sc *scanner) scan(text, ring []byte, final, pa, pd bool) {
 	sc.dets = sc.dets[:0]
 	sc.pem = nil
+	sc.trunc = truncSecret{}
 	pos, w := 0, windowBytes
 	for {
-		f := nextInteresting(text, pos, final)
+		f := nextInteresting(text, pos, final && !sc.force) // under the timer a trailing partial anchor stays interesting
 		if f > pos {
 			pa, pd = isAlnumByte(text[f-1]), false
 			pos = f
@@ -172,6 +173,10 @@ func (sc *scanner) scan(text, ring []byte, final, pa, pd bool) {
 		for k := base; k < len(sc.dets); k++ {
 			sc.dets[k].Start += pos
 			sc.dets[k].End += pos
+		}
+		if sc.trunc.fresh {
+			sc.trunc.fresh = false
+			sc.trunc.end += pos
 		}
 		if sc.pem != nil {
 			sc.pemV.start += pos

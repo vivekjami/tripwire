@@ -90,7 +90,7 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 		g.nd = len(sc.digits) - g.d0
 		sc.groups = append(sc.groups, g)
 		if idx >= n {
-			open = !sc.final
+			open = !sc.final || sc.force // under the max-hold timer a live run stays held: releasing digits would leak the rest of the number
 			break
 		}
 		if toks[idx].kind == kEnd {
@@ -103,7 +103,7 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 		sepIdx := idx
 		idx = sc.skipSkips(idx + 1)
 		if idx >= n {
-			open = !sc.final
+			open = !sc.final || sc.force // under the max-hold timer a live run stays held: releasing digits would leak the rest of the number
 			break
 		}
 		if toks[idx].kind == kEnd {

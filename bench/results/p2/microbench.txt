@@ -1,0 +1,23 @@
+pkg: github.com/vivekjami/tripwire/internal/detect
+BenchmarkScanProse16K-8        	   21549	     55655 ns/op	 294.38 MB/s	       0 B/op	       0 allocs/op
+BenchmarkScanProse16K-8        	   21057	     57372 ns/op	 285.58 MB/s	       0 B/op	       0 allocs/op
+BenchmarkScanProse16K-8        	   21010	     56121 ns/op	 291.94 MB/s	       0 B/op	       0 allocs/op
+BenchmarkScanDigitDense16K-8   	     781	   1501969 ns/op	  10.91 MB/s	       0 B/op	       0 allocs/op
+BenchmarkScanDigitDense16K-8   	     849	   1419881 ns/op	  11.54 MB/s	       0 B/op	       0 allocs/op
+BenchmarkScanDigitDense16K-8   	     830	   1403447 ns/op	  11.67 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStreamFeedProse-8     	11328222	       116.4 ns/op	 412.21 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStreamFeedProse-8     	11207004	       116.8 ns/op	 411.06 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStreamFeedProse-8     	 9718454	       117.9 ns/op	 407.11 MB/s	       0 B/op	       0 allocs/op
+ok  	github.com/vivekjami/tripwire/internal/detect	13.455s
+pkg: github.com/vivekjami/tripwire/internal/policy
+BenchmarkPolicyLookup-8   	35633379	        30.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPolicyLookup-8   	40742908	        29.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPolicyLookup-8   	38728460	        29.96 ns/op	       0 B/op	       0 allocs/op
+ok  	github.com/vivekjami/tripwire/internal/policy	3.581s
+ok  	github.com/vivekjami/tripwire/internal/validate	0.003s
+pkg: github.com/vivekjami/tripwire/internal/jsonscan
+BenchmarkJSONScanDelta-8   	 2509540	       459.8 ns/op	 343.64 MB/s	       0 B/op	       0 allocs/op
+BenchmarkJSONScanDelta-8   	 2718523	       425.2 ns/op	 371.62 MB/s	       0 B/op	       0 allocs/op
+BenchmarkJSONScanDelta-8   	 2823241	       448.5 ns/op	 352.32 MB/s	       0 B/op	       0 allocs/op
+ok  	github.com/vivekjami/tripwire/internal/jsonscan	4.946s
+ok  	github.com/vivekjami/tripwire/internal/inspect	0.004s

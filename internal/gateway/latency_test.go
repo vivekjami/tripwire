@@ -153,12 +153,62 @@ func TestStreamPerEventAddedLatency(t *testing.T) {
 			holds = append(holds, q.HoldbackP99US)
 		}
 	}
-	t.Logf("%d streams x ~64 events at %.0f streams/s, inspection on, prose only: mean added per event p50=%dµs p99=%dµs max=%dµs; text hold max=%dµs (budget p99 <= 2000µs excluding hold-back)",
-		len(perEvent), rate, pct(perEvent, .5), pct(perEvent, .99), pct(perEvent, 1), pct(holds, 1))
+	// The real per-event distribution: the gateway's own histogram (received -> flushed), upper bounds of the
+	// classic buckets that contain the quantile.
+	p50, p99, p999, total := histQuantiles(t, r.admURL+"/metrics", "tw_stream_event_added_seconds")
+	t.Logf("%d streams x ~64 events (%d events observed) at %.0f streams/s, inspection on, prose only: per-event added p50<=%.0fµs p99<=%.0fµs p99.9<=%.0fµs (bucket upper bounds); per-stream mean p99=%dµs; text hold max=%dµs (budget p99 <= 2000µs excluding hold-back)",
+		len(perEvent), total, rate, p50*1e6, p99*1e6, p999*1e6, pct(perEvent, .99), pct(holds, 1))
+	if os.Getenv("TW_LAT_ASSERT") == "1" && p99 > 0.002 {
+		t.Fatalf("stream per-event p99 added <= %.0fµs exceeds the 2 ms budget", p99*1e6)
+	}
 	if pct(holds, 1) != 0 {
 		t.Fatalf("prose was held: %dµs", pct(holds, 1))
 	}
 	if os.Getenv("TW_LAT_ASSERT") == "1" && pct(perEvent, .99) > 2000 {
 		t.Fatalf("stream per-event p99 added %dµs exceeds the 2 ms budget", pct(perEvent, .99))
 	}
+}
+
+// histQuantiles scrapes a classic Prometheus histogram and returns the upper bounds of the buckets
+// holding p50, p99 and p99.9, and the observation count.
+func histQuantiles(t *testing.T, url, name string) (p50, p99, p999 float64, total uint64) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	type bk struct {
+		le float64
+		n  uint64
+	}
+	var bs []bk
+	for _, ln := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(ln, name+"_bucket{") {
+			continue
+		}
+		i := strings.Index(ln, `le="`)
+		j := strings.Index(ln[i+4:], `"`)
+		le := ln[i+4 : i+4+j]
+		f := 1e18
+		if le != "+Inf" {
+			f, _ = strconv.ParseFloat(le, 64)
+		}
+		n, _ := strconv.ParseUint(strings.Fields(ln)[len(strings.Fields(ln))-1], 10, 64)
+		bs = append(bs, bk{f, n})
+	}
+	if len(bs) == 0 {
+		t.Fatalf("no %s buckets in /metrics", name)
+	}
+	total = bs[len(bs)-1].n
+	q := func(p float64) float64 {
+		for _, x := range bs {
+			if float64(x.n) >= p*float64(total) {
+				return x.le
+			}
+		}
+		return bs[len(bs)-1].le
+	}
+	return q(.5), q(.99), q(.999), total
 }

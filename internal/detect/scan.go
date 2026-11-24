@@ -45,6 +45,21 @@ type scanner struct {
 	prevDigit bool // the last non-skip token before safe was a digit (restart inside a digit group)
 	pem       *pemStart
 	pemV      pemStart
+
+	// force is set only by Stream.ForceResolve (the max-hold timer): a secret whose literal
+	// is complete but whose body is cut off by the end of the text is then reported as a
+	// detection over what was received, and trunc says how its continuation may look.
+	force bool
+	trunc truncSecret
+}
+
+// truncSecret describes a secret that was cut short by the end of the text.
+type truncSecret struct {
+	ok     bool
+	fresh  bool // set by the matcher, consumed by scan (window offset fix-up)
+	set    *charset
+	remain int // how many more body bytes the format allows
+	end    int // end offset of the detection in the scanned text
 }
 
 func (sc *scanner) skipSkips(j int) int {
@@ -167,7 +182,9 @@ func (sc *scanner) matchLiteral(i int, lit string, useAlt bool) (int, int) {
 	for k := 0; k < len(lit); k++ {
 		j = sc.skipSkips(j)
 		if j >= len(sc.toks) {
-			if !sc.final {
+			if !sc.final || (sc.force && k > 0) {
+				// Under the max-hold timer a partly matched literal keeps being held (a few bytes at
+				// most): releasing "AK" and then treating "IAIOSFO..." as ordinary text would leak the key.
 				return fUndecided, j
 			}
 			return fNo, j
@@ -199,12 +216,14 @@ func (sc *scanner) matchSecret(i int, sp *secretSpec) (int, int) {
 	if limit == 0 {
 		limit = sp.max
 	}
+	cut := false // the text ended inside the body
 	for count < limit {
 		j2 := sc.skipSkips(j)
 		if j2 >= len(sc.toks) || sc.toks[j2].kind == kEnd {
 			if !sc.final {
 				return fUndecided, j2
 			}
+			cut = true
 			break
 		}
 		t := &sc.toks[j2]
@@ -219,6 +238,17 @@ func (sc *scanner) matchSecret(i int, sp *secretSpec) (int, int) {
 		count++
 		last = j2
 		j = j2 + 1
+	}
+	if cut && sc.force && count == 0 {
+		return fUndecided, sc.skipSkips(j) // a bare literal ("AKIA" at the cut) stays held: it may just be a word
+	}
+	if cut && sc.force {
+		// The max-hold timer is cutting a secret off mid-body. Treat what was received as the
+		// secret (fail closed) and let the stream swallow the rest of it as it arrives, instead
+		// of releasing a prefix and then the tail in clear.
+		sc.add(sp.class, int(sc.toks[i].s), int(sc.toks[last].e), sp.conf)
+		sc.trunc = truncSecret{ok: true, fresh: true, set: sp.set, remain: limit - count, end: int(sc.toks[last].e)}
+		return fMatch, last + 1
 	}
 	switch {
 	case sp.fixed > 0 && count != sp.fixed:
@@ -249,12 +279,14 @@ func (sc *scanner) tryJWT(i int) (int, int) {
 	}
 	dots, segLen := 0, [3]int{3, 0, 0}
 	last, total := j-1, 3
+	cut := false
 	for total < jwtMaxLen {
 		j2 := sc.skipSkips(j)
 		if j2 >= len(sc.toks) || sc.toks[j2].kind == kEnd {
 			if !sc.final {
 				return fUndecided, j2
 			}
+			cut = true
 			break
 		}
 		t := &sc.toks[j2]
@@ -275,6 +307,11 @@ func (sc *scanner) tryJWT(i int) (int, int) {
 		total++
 		last = j2
 		j = j2 + 1
+	}
+	if cut && sc.force { // see matchSecret: fail closed when the timer cuts a token off
+		sc.add(SecretJWT, int(sc.toks[i].s), int(sc.toks[last].e), 92)
+		sc.trunc = truncSecret{ok: true, fresh: true, set: &setJWT, remain: jwtMaxLen - total, end: int(sc.toks[last].e)}
+		return fMatch, last + 1
 	}
 	if dots < 2 || segLen[0] < 10 || segLen[1] < 1 {
 		return fNo, i
@@ -319,7 +356,7 @@ func (sc *scanner) tryIBAN(i int) (int, int) {
 	for {
 		j = sc.skipSkips(j)
 		if j >= len(sc.toks) || sc.toks[j].kind == kEnd {
-			if !sc.final {
+			if !sc.final || sc.force { // a live IBAN stays held under the max-hold timer
 				return fUndecided, j
 			}
 			if n == L && L > 0 {
@@ -396,7 +433,7 @@ func (sc *scanner) tryPEM(i int) (int, int) {
 	for {
 		j = sc.skipSkips(j)
 		if j >= len(sc.toks) || sc.toks[j].kind == kEnd {
-			if !sc.final {
+			if !sc.final || sc.force { // a private-key header cut by the timer stays held
 				return fUndecided, i
 			}
 			return fNo, i

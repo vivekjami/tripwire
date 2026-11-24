@@ -397,15 +397,27 @@ func TestHeldBytesAreBounded(t *testing.T) {
 	}
 }
 
-func TestForceResolveBoundsHoldTime(t *testing.T) {
+func TestForceResolveResolvesSecretsAndHoldsLiveNumbers(t *testing.T) {
+	// a live secret is resolved (redacted, its tail swallowed) so the hold is bounded...
 	s := NewStream(redactor{})
-	out, _ := s.Feed([]byte("pay 4111 1111 1111"), nil)
+	out, _ := s.Feed([]byte("key AKIAIOSFO"), nil)
 	if s.Held() == 0 {
 		t.Fatal("expected a live candidate")
 	}
-	out, _ = s.ForceResolve(out) // the max-hold timer fired: evaluate as-is and release
-	if s.Held() != 0 || string(out) != "pay 4111 1111 1111" {
+	out, _ = s.ForceResolve(out)
+	if s.Held() != 0 || string(out) != "key [REDACTED:SECRET.AWS_ACCESS_KEY]" {
 		t.Fatalf("out=%q held=%d", out, s.Held())
+	}
+	// ...but a live number is NOT released: its digits may be the first half of a card (AMD-033)
+	s = NewStream(redactor{})
+	out, _ = s.Feed([]byte("pay 4111 1111 1111"), nil)
+	out, _ = s.ForceResolve(out)
+	if s.Held() == 0 || string(out) != "pay " {
+		t.Fatalf("a live number was released by the timer: out=%q held=%d", out, s.Held())
+	}
+	out, _ = s.Feed([]byte(" 1111 ok"), out)
+	if string(out) != "pay [REDACTED:PCI.PAN] ok" {
+		t.Fatalf("%q", out)
 	}
 }
 

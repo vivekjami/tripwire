@@ -3,10 +3,12 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/eval"
@@ -48,7 +50,10 @@ func TestEvalZeroLeakZeroAlteration(t *testing.T) {
 			}
 			t.Logf("%s: %d streams (%.0f/s), %d injected values %v, leaked %d, altered %d, failed %v, by chunking %v",
 				proto, rep.Streams, rep.StreamsPerSec, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed, rep.ByChunk)
-			if out := os.Getenv("TW_EVAL_OUT"); out != "" { // evidence file for the phase report
+			if out := os.Getenv("TW_EVAL_OUT"); out != "" { // evidence file for the phase report (relative paths are from the repo root)
+				if !filepath.IsAbs(out) {
+					out = filepath.Join("..", "..", out)
+				}
 				b, _ := json.MarshalIndent(rep, "", "  ")
 				_ = os.MkdirAll(out, 0o755)
 				_ = os.WriteFile(filepath.Join(out, proto+".json"), b, 0o644)
@@ -141,11 +146,51 @@ func TestEvalMCPZeroLeakZeroAlteration(t *testing.T) {
 			}
 			t.Logf("mcp %s: %d calls, %d injected values %v, leaked %d, altered %d, failed %v", rev, rep.Streams, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed)
 			if out := os.Getenv("TW_EVAL_OUT"); out != "" {
+				if !filepath.IsAbs(out) {
+					out = filepath.Join("..", "..", out)
+				}
 				b, _ := json.MarshalIndent(rep, "", "  ")
 				_ = os.MkdirAll(out, 0o755)
 				_ = os.WriteFile(filepath.Join(out, "mcp-"+rev+".json"), b, 0o644)
 			}
 			if rep.Injected == 0 || !rep.OK() {
+				t.Fatalf("leaked=%d (%v) altered=%d (%v) failed=%v", rep.Leaked, rep.LeakedStreams, rep.Altered, rep.AlteredStreams, rep.Failed)
+			}
+		})
+	}
+}
+
+// Upstream stalls (AMD-033): the max-hold timer fires while a candidate is held. The zero-leak,
+// zero-alteration property still holds for EVERY class: a cut secret is redacted and its tail
+// swallowed; a live number is simply kept held until it resolves.
+func TestEvalStallsNeverLeakAnything(t *testing.T) {
+	for _, proto := range evalProtos() {
+		t.Run(proto, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "gt.jsonl")
+			gtw, _ := groundtruth.NewWriter(path)
+			srv := mock.New(mock.Config{DefaultGap: "none", DefaultEvents: 60, GroundTruth: gtw})
+			r, _ := startAPI(t, srv.Handler(), func(c *config.Config) {
+				c.Policy.File = withPolicyFile(t, redactPolicy)
+				c.Inspect.MaxHold = 15 * time.Millisecond
+			})
+			rep, err := eval.RunStreams(context.Background(), eval.StreamConfig{
+				Target: r.dataURL, Key: r.key, Protocol: proto, Streams: evalStreams(600), Concurrency: 32, BenignFrac: 0.1, Seed: 21, Strict: true,
+				Chunks: []string{"per-char", "random:0.4"},
+				Spec: func(i int, spec map[string]any, rnd *rand.Rand) {
+					spec["fault"] = map[string]any{"kind": "stall", "at_event": 5 + rnd.IntN(120), "stall": "60ms"}
+				},
+				GroundTruth: func([]string) (map[string]*groundtruth.Stream, error) {
+					if err := gtw.Flush(); err != nil {
+						return nil, err
+					}
+					return groundtruth.Load(path)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s with 60 ms upstream stalls and a 15 ms max-hold: %d streams, %d values, leaked %d, altered %d, failed %v", proto, rep.Streams, rep.Injected, rep.Leaked, rep.Altered, rep.Failed)
+			if !rep.OK() {
 				t.Fatalf("leaked=%d (%v) altered=%d (%v) failed=%v", rep.Leaked, rep.LeakedStreams, rep.Altered, rep.AlteredStreams, rep.Failed)
 			}
 		})

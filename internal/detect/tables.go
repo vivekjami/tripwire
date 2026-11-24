@@ -28,6 +28,7 @@ var (
 	setUpperNum = mkset(upper, digs)
 	setB64URL   = mkset(lower, upper, digs, "_-")
 	setSlack    = mkset(lower, upper, digs, "-")
+	setJWT      = mkset(lower, upper, digs, "_-.")
 	setPATBody  = mkset(lower, upper, digs, "_")
 )
 

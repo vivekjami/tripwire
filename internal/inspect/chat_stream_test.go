@@ -336,36 +336,56 @@ func TestElideDropsOnlyPureHeldTextEvents(t *testing.T) {
 	}
 }
 
-func TestMaxHoldReleasesAStalledCandidate(t *testing.T) {
-	now := time.Unix(1000, 0)
-	c := New(Config{MaxHold: 250 * time.Millisecond, Now: func() time.Time { return now },
-		NewDecider: func(Kind) detect.Decider { return labelDecider(50) }})
-	outs, _ := runNoFinish(t, c, [][]byte{contentEvent(0, "pay 4111 1111 11")})
-	content, _, _ := clientView(t, outs)
-	if content[0] != "pay " {
-		t.Fatalf("the candidate must be held: %q", content[0])
-	}
-	var got []out
-	emit := func(k EmitKind, d []byte) { got = append(got, out{k, append([]byte(nil), d...)}) }
-	now = now.Add(100 * time.Millisecond)
-	c.Expire(emit)
-	if len(got) != 0 {
-		t.Fatal("released before max_hold")
-	}
-	if _, ok := c.HeldSince(); !ok {
-		t.Fatal("HeldSince must report the held candidate")
-	}
-	now = now.Add(200 * time.Millisecond)
-	c.Expire(emit)
-	if len(got) != 1 || got[0].kind != Synthesized {
-		t.Fatalf("%+v", got)
-	}
-	content2, _, _ := clientView(t, got)
-	if content2[0] != "4111 1111 11" {
-		t.Fatalf("%q", content2[0])
-	}
-	if _, ok := c.HeldSince(); ok {
-		t.Fatal("nothing should be held after expiry")
+func TestMaxHoldResolvesAStalledSecretAndNeverReleasesAStalledNumber(t *testing.T) {
+	for _, c := range []struct {
+		name, text, held string
+		releases         bool
+		wantAfter        string
+	}{
+		{"secret", "key AKIAIOSFO", "key ", true, "[REDACTED:SECRET.AWS_ACCESS_KEY]"},
+		{"number", "pay 4111 1111 11", "pay ", false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			insp := New(Config{MaxHold: 250 * time.Millisecond, Now: func() time.Time { return now },
+				NewDecider: func(Kind) detect.Decider { return labelDecider(50) }})
+			outs, _ := runNoFinish(t, insp, [][]byte{contentEvent(0, c.text)})
+			content, _, _ := clientView(t, outs)
+			if content[0] != c.held {
+				t.Fatalf("the candidate must be held: %q", content[0])
+			}
+			var got []out
+			emit := func(k EmitKind, d []byte) { got = append(got, out{k, append([]byte(nil), d...)}) }
+			now = now.Add(100 * time.Millisecond)
+			insp.Expire(emit)
+			if len(got) != 0 {
+				t.Fatal("released before max_hold")
+			}
+			if _, ok := insp.HeldSince(); !ok {
+				t.Fatal("HeldSince must report the held candidate")
+			}
+			now = now.Add(200 * time.Millisecond)
+			insp.Expire(emit)
+			if !c.releases {
+				if len(got) != 0 {
+					t.Fatalf("the timer released a live number: %+v", got)
+				}
+				if _, ok := insp.HeldSince(); !ok {
+					t.Fatal("a live number must stay held")
+				}
+				return
+			}
+			if len(got) != 1 || got[0].kind != Synthesized {
+				t.Fatalf("%+v", got)
+			}
+			content2, _, _ := clientView(t, got)
+			if content2[0] != c.wantAfter {
+				t.Fatalf("%q", content2[0])
+			}
+			if _, ok := insp.HeldSince(); ok {
+				t.Fatal("nothing should be held after expiry")
+			}
+		})
 	}
 }
 

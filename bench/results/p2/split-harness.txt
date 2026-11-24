@@ -1,0 +1,16 @@
+    harness_test.go:207: 275 golden strings; detections by class: map[PCI.PAN:98 PCI.CVV:19 PCI.EXPIRY:11 FIN.IBAN:21 FIN.US_ROUTING:10 GOV.US_SSN:11 GOV.IN_AADHAAR:20 SECRET.AWS_ACCESS_KEY:20 SECRET.GITHUB_TOKEN:10 SECRET.SLACK:10 SECRET.STRIPE:10 S
+--- PASS: TestGoldenCountAndCoverage (0.00s)
+    harness_test.go:222: 10798 two-way splits checked
+--- PASS: TestChunkInvarianceEveryTwoWaySplit (0.06s)
+    harness_test.go:243: 191875 three-way splits checked
+--- PASS: TestChunkInvarianceThreeWaySplits (1.00s)
+--- PASS: TestChunkInvarianceByteAtATime (0.00s)
+    harness_test.go:275: seed 20261124 (replay with TW_SPLIT_SEED=20261124)
+--- PASS: TestChunkInvarianceRandomSplits (1.35s)
+--- PASS: TestOverlappingNumbersLeaveNoResidue (0.00s)
+ok  	github.com/vivekjami/tripwire/internal/detect	2.421s
+ok  	github.com/vivekjami/tripwire/internal/detect	1.316s
+ok  	github.com/vivekjami/tripwire/internal/detect	1.349s
+ok  	github.com/vivekjami/tripwire/internal/detect	1.355s
+ok  	github.com/vivekjami/tripwire/internal/detect	1.362s
+(plus 4 extra seeds above: 1, 99, 31337, 424242, 10^5 splits each)
