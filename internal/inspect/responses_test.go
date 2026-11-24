@@ -272,3 +272,56 @@ func TestResponsesEventsAreNotAlteredWhenNothingIsDetected(t *testing.T) {
 		t.Fatalf("%+v", outs[0])
 	}
 }
+
+func TestResponsesSplitSurrogateBeforeRedactionIsDeliveredWhole(t *testing.T) {
+	d := "response.output_text.delta"
+	events := [][]byte{
+		rDelta(d, "msg_1", 0, 0, "join ", 1),
+		[]byte(`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"\ud83d","sequence_number":2,"obfuscation":"abc"}`),
+		[]byte(`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"\ude00","sequence_number":3,"obfuscation":"abc"}`),
+		rDelta(d, "msg_1", 0, 0, "5214407509947527", 4), rDelta(d, "msg_1", 0, 0, " be", 5),
+		rDone("response.output_text.done", "msg_1", "join \U0001F6005214407509947527 be", 6), rCompleted("join \U0001F6005214407509947527 be", 7),
+	}
+	outs, v := runResp(t, newResp(EmptyDelta, nil), events)
+	if v.Blocked {
+		t.Fatal(v)
+	}
+	deltas, done, completed := respText(t, outs)
+	want := "join \U0001F600[REDACTED:PCI.PAN] be"
+	if deltas != want || done != want || completed != want {
+		t.Fatalf("\ndeltas    %q\ndone      %q\ncompleted %q\nwant      %q", deltas, done, completed, want)
+	}
+	for _, o := range outs {
+		if bytes.Contains(o.data, []byte(`"delta":"\ud83d"`)) {
+			t.Fatalf("a lone high surrogate was forwarded: %s", o.data)
+		}
+	}
+}
+
+// A delta whose string carries a lone surrogate escape (half of a pair split across events)
+// must still go through the hold-back stream: a card number straddling such events was
+// once skipped because the field walker rejected the lone surrogate and the event fell
+// back to whole-document inspection with no carried state.
+func TestResponsesDeltaWithLoneSurrogateStillFeedsTheHoldBackStream(t *testing.T) {
+	d := "response.output_text.delta"
+	mk := func(seq int, s string) []byte {
+		return []byte(fmt.Sprintf(`{"type":%q,"item_id":"msg_1","output_index":0,"content_index":0,"delta":"%s","sequence_number":%d}`, d, s, seq))
+	}
+	events := [][]byte{mk(1, `card 4111 11`), mk(2, `11 1111 1111\ud83d`), mk(3, `\ude00 ok`)}
+	outs, v := runResp(t, newResp(EmptyDelta, nil), events)
+	if v.Blocked {
+		t.Fatal(v)
+	}
+	var sb strings.Builder
+	for _, o := range outs {
+		sb.Write(o.data)
+	}
+	got := sb.String()
+	if strings.Contains(got, "4111") || strings.Contains(got, "1111 1") {
+		t.Fatalf("card digits leaked past a surrogate-carrying event: %s", got)
+	}
+	deltas, _, _ := respText(t, outs)
+	if deltas != "card [REDACTED:PCI.PAN]\U0001F600 ok" {
+		t.Fatalf("client text %q", deltas)
+	}
+}

@@ -156,6 +156,7 @@ func goldens() []string {
 		}
 	}
 	// adjacent and overlapping candidates
+	out = append(out, overlapGoldens()...)
 	out = append(out,
 		"4111 1111 1111 1111 1111",                         // 20 digits in groups of four
 		"12345 4111 1111 1111 1111",                        // a PAN behind another number
@@ -519,5 +520,68 @@ func TestKeywordFastPathEqualsSimpleSearch(t *testing.T) {
 				t.Fatalf("%s: fast path disagrees on %q", name, w)
 			}
 		}
+	}
+}
+
+// overlapPairs returns texts made of two valid Aadhaar numbers in 4-4-4 groups whose first
+// 16 digits also form a Luhn-valid PAN: the PAN window overlaps (and would, without the
+// overlap closure, hide the start of) the second number.
+func overlapPairs(n int) [][2]string {
+	var out [][2]string
+	for k := 0; len(out) < n && k < 100000; k++ {
+		mk := func(seed int) string {
+			b := fmt.Sprintf("%d%010d", 2+seed%8, (seed*7919+13)%10000000000)
+			return b + string(validate.VerhoeffCheckDigit(b))
+		}
+		a, b := mk(k*2), mk(k*2+1)
+		if len(a) != 12 || len(b) != 12 || !validate.Aadhaar(a) || !validate.Aadhaar(b) {
+			continue
+		}
+		if validate.PAN((a + b)[:16]) {
+			out = append(out, [2]string{a, b})
+		}
+	}
+	return out
+}
+
+func overlapGoldens() []string {
+	var out []string
+	for _, p := range overlapPairs(4) {
+		g := func(x string) string { return x[:4] + " " + x[4:8] + " " + x[8:] }
+		out = append(out, g(p[0])+" "+g(p[1]), "ids: "+g(p[0])+"-"+g(p[1])+".", "cvv "+g(p[0]), "security code "+g(p[1])+" ok")
+	}
+	return out
+}
+
+func TestOverlappingNumbersLeaveNoResidue(t *testing.T) {
+	pairs := overlapPairs(6)
+	if len(pairs) < 3 {
+		t.Fatalf("could not build overlap fixtures (%d)", len(pairs))
+	}
+	for _, p := range pairs {
+		g := func(x string) string { return x[:4] + " " + x[4:8] + " " + x[8:] }
+		text := []byte("ids " + g(p[0]) + " " + g(p[1]) + " done")
+		out, dets := wholeText(text)
+		if len(dets) != 1 {
+			t.Fatalf("%q: want ONE merged span, got %+v", text, dets)
+		}
+		if strings.ContainsAny(string(out), "0123456789") {
+			t.Fatalf("digits survived redaction: %q -> %q", text, out)
+		}
+		if !strings.HasPrefix(string(out), "ids ") || !strings.HasSuffix(string(out), " done") {
+			t.Fatalf("text outside the span changed: %q", out)
+		}
+	}
+}
+
+// A higher-ranked SHORT proposal (a CVV after a keyword, 4 digits) must not hide the rest
+// of an Aadhaar number that starts at the same group.
+func TestShortHighConfidenceWindowDoesNotHideALongerNumber(t *testing.T) {
+	p := overlapPairs(1)[0]
+	a := p[0][:4] + " " + p[0][4:8] + " " + p[0][8:]
+	text := []byte("cvv " + a + " end")
+	out, dets := wholeText(text)
+	if len(dets) != 1 || strings.ContainsAny(string(out), "0123456789") {
+		t.Fatalf("%q -> %q (%+v)", text, out, dets)
 	}
 }

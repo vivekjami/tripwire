@@ -1,0 +1,76 @@
+package gateway
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/vivekjami/tripwire/internal/eval"
+	"github.com/vivekjami/tripwire/internal/groundtruth"
+	"github.com/vivekjami/tripwire/internal/mock"
+)
+
+func evalStreams(def int) int {
+	if v, err := strconv.Atoi(os.Getenv("TW_EVAL_STREAMS")); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+// The Phase 2 zero-leak criterion at (configurable) scale: TW_EVAL_STREAMS=100000 is the
+// exit-criterion run; the default keeps `go test` fast.
+func TestEvalZeroLeakZeroAlteration(t *testing.T) {
+	for _, proto := range evalProtos() {
+		t.Run(proto, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "gt.jsonl")
+			gtw, err := groundtruth.NewWriter(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := mock.New(mock.Config{DefaultGap: "none", DefaultEvents: 40, GroundTruth: gtw})
+			r, _ := startAPI(t, srv.Handler(), withPolicy(t, redactPolicy))
+			rep, err := eval.RunStreams(context.Background(), eval.StreamConfig{
+				Target: r.dataURL, Key: r.key, Protocol: proto, Streams: evalStreams(1500), Concurrency: 32,
+				BenignFrac: 0.2, Seed: 7, Strict: true,
+				GroundTruth: func(ids []string) (map[string]*groundtruth.Stream, error) {
+					if err := gtw.Flush(); err != nil {
+						return nil, err
+					}
+					return groundtruth.Load(path)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s: %d streams (%.0f/s), %d injected values %v, leaked %d, altered %d, failed %v, by chunking %v",
+				proto, rep.Streams, rep.StreamsPerSec, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed, rep.ByChunk)
+			if rep.Injected == 0 || rep.BenignStreams == 0 {
+				t.Fatalf("degenerate run: %+v", rep)
+			}
+			if !rep.OK() {
+				n := 0
+				for id, txt := range rep.AlteredText {
+					if n++; n > 3 {
+						break
+					}
+					t.Logf("altered %s: client text %q", id, txt)
+					if gt, err := groundtruth.Load(path); err == nil && gt[id] != nil {
+						for _, sp := range gt[id].Spans {
+							t.Logf("   span %s off=%d len=%d %q", sp.Class, sp.Offset, sp.Len, sp.Value)
+						}
+					}
+				}
+				t.Fatalf("exit criterion violated: leaked=%d (%v in %v) altered=%d (%v) failed=%v", rep.Leaked, rep.LeakedByClass, rep.LeakedStreams, rep.Altered, rep.AlteredStreams, rep.Failed)
+			}
+		})
+	}
+}
+
+func evalProtos() []string {
+	if v := os.Getenv("TW_EVAL_PROTO"); v != "" {
+		return []string{v}
+	}
+	return []string{"chat", "responses"}
+}

@@ -241,7 +241,7 @@ func (r *ResponsesInspector) delta(data []byte, h respHeader, fam respFamily, em
 	}
 	s.last = append(s.last[:0], data...)
 	s.dS, s.dE = h.delta.Start+1, h.delta.End-1
-	if bytes.Equal(out, frag) {
+	if bytes.Equal(out, frag) && !s.ts.split { // see ChatInspector.Event: a split surrogate pair is delivered whole
 		emit(Verbatim, nil)
 		return Verdict{}
 	}

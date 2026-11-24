@@ -20,6 +20,7 @@ type textStream struct {
 	acc   []byte // everything released for this stream (content only; for cache priming)
 	over  bool   // acc exceeded its cap
 	json  jsonState
+	split bool // the last feed began or ended inside a surrogate pair that straddles two events
 	quote bool // wrap redactions in quotes when they fall outside an inner JSON string (tool arguments)
 }
 
@@ -163,10 +164,12 @@ func (cs *choiceState) tool(c *ChatInspector, idx int32) *toolState {
 // next feed on the same stream).
 func (c *core) feed(ts *textStream, raw []byte) (frag, out []byte, v Verdict) {
 	var err error
+	before := ts.un.HighPending()
 	ts.frag, err = ts.un.Feed(ts.frag[:0], raw)
 	if err != nil {
 		return nil, nil, Verdict{Blocked: true, Reason: ReasonBadEvent}
 	}
+	ts.split = before || ts.un.HighPending()
 	ts.out, err = ts.st.Feed(ts.frag, ts.out[:0])
 	c.accumulate(ts, ts.out)
 	return ts.frag, ts.out, c.after(ts, err)
@@ -304,7 +307,10 @@ func (c *ChatInspector) Event(data []byte, locs []jsonscan.Loc, emit Emit) Verdi
 			return c.stop(v)
 		}
 		lo := locOut{l: l, ts: ts}
-		if !bytes.Equal(out, frag) {
+		// A surrogate pair split across two events is delivered whole in the second one (its
+		// decoded form), so both events of the pair are rewritten: forwarding the first verbatim
+		// would leave the client with a lone high surrogate whenever the second one changes.
+		if !bytes.Equal(out, frag) || ts.split {
 			lo.frag = true
 		}
 		lo.off = len(c.arena)

@@ -115,7 +115,7 @@ func TestAuthFailuresAreUniform(t *testing.T) {
 	cases := map[string]string{
 		"missing":     "",
 		"garbage":     "xyz",
-		"wrong tail":  good[:len(good)-1] + "A",
+		"wrong tail":  good[:len(good)-1] + otherChar(good[len(good)-1]),
 		"unknown":     "tw_ghost_" + strings.Repeat("a", 43),
 		"wrong agent": strings.Replace(good, "bot", "bat", 1),
 	}
@@ -544,4 +544,13 @@ func TestReloadSwapsRegistryAndKeepsOldOnError(t *testing.T) {
 	if err := s.Reload(); err == nil || !check(k2) {
 		t.Fatalf("a bad file must keep the previous registry (err=%v)", err)
 	}
+}
+
+// otherChar returns a base64url character different from c (the old "append A" form was
+// the identical key one time in 64).
+func otherChar(c byte) string {
+	if c == 'A' {
+		return "B"
+	}
+	return "A"
 }

@@ -110,9 +110,9 @@ func TestMCPHeaderBodyMismatchRejectedBeforeUpstream(t *testing.T) {
 	r, rec := mcpRig(t, mock.Config{}, []string{"crm/*"}, nil)
 	body := callBody("get_customer", `{}`)
 	for name, h := range map[string]map[string]string{
-		"name differs":    s2026("tools/call", "send_email"),
-		"method differs":  s2026("tools/list", "get_customer"),
-		"name missing":    s2026("tools/call", ""),
+		"name differs":   s2026("tools/call", "send_email"),
+		"method differs": s2026("tools/list", "get_customer"),
+		"name missing":   s2026("tools/call", ""),
 	} {
 		got := mcpDo(t, r, "POST", "crm", body, h)
 		if got.code != 400 || !strings.Contains(got.body, "-32020") {

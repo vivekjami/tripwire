@@ -231,7 +231,7 @@ func (s *Server) makePlan(sp Spec, surface string) (*plan, error) {
 	}
 	gt := &groundtruth.Stream{
 		StreamID: sp.StreamID, Surface: surface, Chunking: sp.Chunk, Seed: sp.seedFor(),
-		TextLen: len(text), TextHash: groundtruth.HashText(text), Spans: spans,
+		TextLen: len(text), TextHash: groundtruth.HashText(text), Spans: spans, GapHashes: groundtruth.GapHashesOf(text, spans),
 		EventEnds: make([]int, len(pieces)),
 	}
 	if sp.Fault != nil {

@@ -737,7 +737,7 @@ func Fields(doc []byte, obj Span, fn func(Field) bool) {
 	if obj.Kind != Object {
 		return
 	}
-	p := parser{b: doc, i: obj.Start + 1, lim: Limits{}}
+	p := parser{b: doc, i: obj.Start + 1, lim: Limits{AllowLoneSurrogates: true}} // spans come from an already-validated document
 	p.ws()
 	if p.i < obj.End && doc[p.i] == '}' {
 		return
@@ -795,7 +795,7 @@ func Elems(doc []byte, arr Span, fn func(i int, v Span) bool) {
 	if arr.Kind != Array {
 		return
 	}
-	p := parser{b: doc, i: arr.Start + 1, lim: Limits{}}
+	p := parser{b: doc, i: arr.Start + 1, lim: Limits{AllowLoneSurrogates: true}} // spans come from an already-validated document
 	p.ws()
 	if p.i < arr.End && doc[p.i] == ']' {
 		return

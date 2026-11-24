@@ -390,16 +390,28 @@ func runNoFinish(t testing.TB, c *ChatInspector, events [][]byte) ([]out, Verdic
 	return outs, v
 }
 
-func TestSplitSurrogatePairAcrossEventsIsForwardedByteForByte(t *testing.T) {
+// A surrogate pair split across two events is delivered whole in the second one. The
+// alternative (forwarding the first event verbatim) leaves the client with a lone high
+// surrogate whenever the second event is rewritten, which a strict eval found (AMD-027).
+func TestSplitSurrogatePairAcrossEventsIsDeliveredWhole(t *testing.T) {
 	e1 := []byte(`{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"a\ud83d"},"finish_reason":null}]}`)
-	e2 := []byte(`{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"\ude00b"},"finish_reason":null}]}`)
-	outs, v := run(t, newInsp(EmptyDelta, nil), [][]byte{e1, e2, finishEvent(0, "stop")})
-	if v.Blocked || len(outs) != 3 {
-		t.Fatalf("%+v %d", v, len(outs))
-	}
-	// Nothing changed, so the upstream's own (valid) split of the pair must reach the client untouched.
-	if outs[0].kind != Verbatim || !bytes.Equal(outs[0].data, e1) || outs[1].kind != Verbatim || !bytes.Equal(outs[1].data, e2) {
-		t.Fatalf("an unchanged split surrogate pair was altered: %+v", outs)
+	e2 := []byte(`{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"\ude00b 4111 1111 1111 1111"},"finish_reason":null}]}`)
+	for name, second := range map[string][]byte{"rewritten": e2, "unchanged": bytes.Replace(e2, []byte(" 4111 1111 1111 1111"), nil, 1)} {
+		outs, v := run(t, newInsp(EmptyDelta, nil), [][]byte{e1, second, finishEvent(0, "stop")})
+		if v.Blocked || len(outs) < 3 {
+			t.Fatalf("%s: %+v %d", name, v, len(outs))
+		}
+		content, _, _ := clientView(t, outs)
+		want := "a\U0001F600b"
+		if name == "rewritten" {
+			want += " [REDACTED:PCI.PAN]"
+		}
+		if content[0] != want {
+			t.Fatalf("%s: client text %q, want %q", name, content[0], want)
+		}
+		if strings.ContainsRune(content[0], '\uFFFD') {
+			t.Fatalf("%s: a replacement character reached the client", name)
+		}
 	}
 }
 

@@ -35,6 +35,12 @@ func init() {
 	register(AWSAccessKey{})
 	register(GitHubToken{})
 	register(Email{})
+	register(SSN{})
+	register(Aadhaar{})
+	register(IBAN{})
+	register(Slack{})
+	register(Stripe{})
+	register(GoogleAPI{})
 }
 
 // For returns the generator for a class.
@@ -178,4 +184,117 @@ func (Email) Generate(r *rand.Rand) Value {
 	}
 	t := local + "@" + domains[r.IntN(len(domains))]
 	return Value{Class: "PII.CONTACT.EMAIL", Text: t, Norm: strings.ToLower(t)}
+}
+
+func randFrom(r *rand.Rand, alpha string, n int) string {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = alpha[r.IntN(len(alpha))]
+	}
+	return string(b)
+}
+
+func digitsN(r *rand.Rand, n int) string { return randFrom(r, "0123456789", n) }
+
+// ---- GOV.US_SSN ------------------------------------------------------------
+
+// SSN generates structurally valid US SSNs (area not 000/666/9xx, group not 00,
+// serial not 0000), rendered with hyphens.
+type SSN struct{}
+
+func (SSN) Class() string { return "GOV.US_SSN" }
+
+func (SSN) Generate(r *rand.Rand) Value {
+	for {
+		area := 1 + r.IntN(899)
+		group := 1 + r.IntN(99)
+		serial := 1 + r.IntN(9999)
+		d := fmt.Sprintf("%03d%02d%04d", area, group, serial)
+		if validate.SSN(d) {
+			return Value{Class: "GOV.US_SSN", Text: d[:3] + "-" + d[3:5] + "-" + d[5:], Norm: d}
+		}
+	}
+}
+
+// ---- GOV.IN_AADHAAR --------------------------------------------------------
+
+// Aadhaar generates Verhoeff-valid 12-digit numbers (first digit 2-9), plain or in 4-4-4 groups.
+type Aadhaar struct{}
+
+func (Aadhaar) Class() string { return "GOV.IN_AADHAAR" }
+
+func (Aadhaar) Generate(r *rand.Rand) Value {
+	body := randFrom(r, "23456789", 1) + digitsN(r, 10)
+	d := body + string(validate.VerhoeffCheckDigit(body))
+	text := d
+	if r.IntN(2) == 0 {
+		text = d[:4] + " " + d[4:8] + " " + d[8:]
+	}
+	return Value{Class: "GOV.IN_AADHAAR", Text: text, Norm: d}
+}
+
+// ---- FIN.IBAN --------------------------------------------------------------
+
+// IBAN generates mod-97-valid IBANs for countries with a numeric BBAN of known length.
+type IBAN struct{}
+
+func (IBAN) Class() string { return "FIN.IBAN" }
+
+var ibanCountries = []string{"DE", "FR", "GB", "ES", "IT", "NL", "BE", "AT", "CH", "PL"}
+
+func (IBAN) Generate(r *rand.Rand) Value {
+	for {
+		cc := ibanCountries[r.IntN(len(ibanCountries))]
+		n := validate.IBANLength(cc)
+		if n == 0 {
+			continue
+		}
+		bban := digitsN(r, n-4)
+		for chk := 2; chk <= 98; chk++ {
+			cand := fmt.Sprintf("%s%02d%s", cc, chk, bban)
+			if validate.IBAN(cand) {
+				text := cand
+				if r.IntN(2) == 0 {
+					var parts []string
+					for i := 0; i < len(cand); i += 4 {
+						parts = append(parts, cand[i:min(i+4, len(cand))])
+					}
+					text = strings.Join(parts, " ")
+				}
+				return Value{Class: "FIN.IBAN", Text: text, Norm: cand}
+			}
+		}
+	}
+}
+
+// ---- SECRET.SLACK / STRIPE / GOOGLE_API -----------------------------------
+
+// Slack generates xoxb- bot tokens.
+type Slack struct{}
+
+func (Slack) Class() string { return "SECRET.SLACK" }
+
+func (Slack) Generate(r *rand.Rand) Value {
+	t := "xoxb-" + digitsN(r, 12) + "-" + digitsN(r, 12) + "-" + randFrom(r, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 24)
+	return Value{Class: "SECRET.SLACK", Text: t, Norm: t}
+}
+
+// Stripe generates sk_live_ keys.
+type Stripe struct{}
+
+func (Stripe) Class() string { return "SECRET.STRIPE" }
+
+func (Stripe) Generate(r *rand.Rand) Value {
+	t := "sk_live_" + randFrom(r, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 24)
+	return Value{Class: "SECRET.STRIPE", Text: t, Norm: t}
+}
+
+// GoogleAPI generates AIza keys.
+type GoogleAPI struct{}
+
+func (GoogleAPI) Class() string { return "SECRET.GOOGLE_API" }
+
+func (GoogleAPI) Generate(r *rand.Rand) Value {
+	t := "AIza" + randFrom(r, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-", 35)
+	return Value{Class: "SECRET.GOOGLE_API", Text: t, Norm: t}
 }

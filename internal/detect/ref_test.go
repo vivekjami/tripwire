@@ -395,17 +395,20 @@ func refNumeric(text []byte, v []rtok, i int) ([]Detection, int) {
 		}
 		groups = append(groups, g)
 	}
-	var dets []Detection
-	for gi := 0; gi < len(groups); {
-		type c struct {
-			class  Class
-			j, dig int
-			conf   uint8
-		}
+	type c struct {
+		class  Class
+		j, dig int
+		conf   uint8
+	}
+	bestAt := func(gi int) (*c, int) {
 		var best *c
+		far := -1
 		consider := func(x c) {
 			if x.conf < minConf {
 				return
+			}
+			if x.j > far {
+				far = x.j
 			}
 			if best == nil || x.conf > best.conf || (x.conf == best.conf && x.dig > best.dig) ||
 				(x.conf == best.conf && x.dig == best.dig && classOrder(x.class) < classOrder(best.class)) {
@@ -490,9 +493,28 @@ func refNumeric(text []byte, v []rtok, i int) ([]Detection, int) {
 				consider(c{PCIExpiry, gi + 1, len(groups[gi].digits) + len(groups[gi+1].digits), confExpiryKw})
 			}
 		}
+		return best, far
+	}
+	var dets []Detection
+	for gi := 0; gi < len(groups); {
+		best, bfar := bestAt(gi)
 		if best != nil {
-			dets = append(dets, Detection{Class: best.class, Start: groups[gi].s, End: groups[best.j].e, Conf: best.conf})
-			gi = best.j + 1
+			// Overlap closure (doc.go): every proposal from every group inside the window, not
+			// only the winners, can extend it; the union is one span.
+			jEnd, chosen := max(best.j, bfar), *best
+			for s := gi + 1; s <= jEnd; s++ {
+				if b2, f2 := bestAt(s); b2 != nil {
+					if f2 > jEnd || b2.j > jEnd {
+						if b2.conf > chosen.conf || (b2.conf == chosen.conf && b2.dig > chosen.dig) ||
+							(b2.conf == chosen.conf && b2.dig == chosen.dig && classOrder(b2.class) < classOrder(chosen.class)) {
+							chosen.class, chosen.conf = b2.class, b2.conf
+						}
+					}
+					jEnd = max(jEnd, b2.j, f2)
+				}
+			}
+			dets = append(dets, Detection{Class: chosen.class, Start: groups[gi].s, End: groups[jEnd].e, Conf: chosen.conf})
+			gi = jEnd + 1
 		} else {
 			gi++
 		}

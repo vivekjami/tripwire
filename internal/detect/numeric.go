@@ -26,6 +26,7 @@ type cand struct {
 	digits int
 	conf   uint8
 	ok     bool
+	far    int // (best only) the last group of the furthest-reaching valid proposal, whatever its rank
 }
 
 func better(a, b cand) bool { // is a preferred over b?
@@ -117,24 +118,50 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 	groups := sc.groups
 	end := groups[len(groups)-1].last + 1 // scanning resumes after the last digit of the run
 	total := len(sc.digits)
+	// undecided reports that windows starting at group g can still change with more text:
+	// the engine must hold from the start of group gi (the decision being made).
+	undecided := func(g, gi int) bool {
+		if !(open && total-groups[g].d0 <= maxWindowDigits) {
+			return false
+		}
+		sc.safe = int(toks[groups[gi].first].s)
+		sc.prevDigit = false // a run never starts inside a digit group, and a group start follows a separator or a non-digit
+		if gi == 0 {
+			sc.prevAlnum = pa
+		} else {
+			sc.prevAlnum = false // the separator before the group
+		}
+		return true
+	}
 	for gi := 0; gi < len(groups); {
-		if open && total-groups[gi].d0 <= maxWindowDigits { // windows from gi can still change
-			start := int(toks[groups[gi].first].s)
-			sc.safe = start
-			sc.prevDigit = false // a run never starts inside a digit group, and a group start follows a separator or a non-digit
-			if gi == 0 {
-				sc.prevAlnum = pa
-			} else {
-				sc.prevAlnum = false // the separator before the group
-			}
+		if undecided(gi, gi) {
 			return fUndecided, i
 		}
 		best := sc.bestWindow(gi)
 		if best.ok {
-			s := int(toks[groups[gi].first].s)
-			e := int(toks[groups[best.j].last].e)
-			sc.add(best.class, s, e, best.conf)
-			gi = best.j + 1
+			// Overlap closure: a valid window that starts inside the chosen one and extends past
+			// it (two adjacent numbers whose digits also form a valid PAN, say) is merged into a
+			// single span, so no digit of either value is left in clear. The merged span carries
+			// the better (confidence, digits, class order) class of the windows it joins.
+			jEnd, chosen := max(best.j, best.far), best
+			for s := gi; s <= jEnd; s++ {
+				if undecided(s, gi) {
+					return fUndecided, i
+				}
+				if s == gi {
+					continue // best (and its reach) is already known
+				}
+				if b2 := sc.bestWindow(s); b2.ok {
+					if b2.far > jEnd || b2.j > jEnd {
+						if better(b2, chosen) {
+							chosen.class, chosen.conf = b2.class, b2.conf
+						}
+					}
+					jEnd = max(jEnd, b2.j, b2.far)
+				}
+			}
+			sc.add(chosen.class, int(toks[groups[gi].first].s), int(toks[groups[jEnd].last].e), chosen.conf)
+			gi = jEnd + 1
 		} else {
 			gi++
 		}
@@ -146,6 +173,12 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 func (sc *scanner) bestWindow(gi int) cand {
 	groups, digs := sc.groups, sc.digits
 	var best cand
+	far := -1
+	reach := func(c cand) { // a proposal that would be reported if it won
+		if c.ok && c.conf >= minConf && c.j > far {
+			far = c.j
+		}
+	}
 	startByte := int(sc.toks[groups[gi].first].s)
 	ctx := window(&sc.wbuf, sc.ring, sc.text, startByte)
 	ctxMask, haveMask := uint32(0), false
@@ -171,6 +204,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 	if pan.ok && kw(fastPAN) {
 		pan.conf = confPANKw
 	}
+	reach(pan)
 	best = pan
 
 	g0 := groups[gi]
@@ -187,6 +221,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 	if aad.ok && kw(fastAadhaar) {
 		aad.conf = confAadhaarKw
 	}
+	reach(aad)
 	if better(aad, best) {
 		best = aad
 	}
@@ -203,6 +238,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 	if ssn.ok && kw(fastSSN) {
 		ssn.conf = confSSNKw
 	}
+	reach(ssn)
 	if better(ssn, best) {
 		best = ssn
 	}
@@ -213,6 +249,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 		if kw(fastABA) {
 			aba.conf = confABAKw
 		}
+		reach(aba)
 		if better(aba, best) {
 			best = aba
 		}
@@ -221,6 +258,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 	// PCI.CVV: a single group of 3-4 digits, only with a CVV keyword before it.
 	if (one(3) || one(4)) && kw(fastCVV) {
 		cvv := cand{class: PCICVV, j: gi, digits: g0.nd, conf: confCVVKw, ok: true}
+		reach(cvv)
 		if better(cvv, best) {
 			best = cvv
 		}
@@ -235,6 +273,7 @@ func (sc *scanner) bestWindow(gi int) cand {
 		}
 		if m >= 1 && m <= 12 && kw(fastExpiry) {
 			exp := cand{class: PCIExpiry, j: gi + 1, digits: g0.nd + groups[gi+1].nd, conf: confExpiryKw, ok: true}
+			reach(exp)
 			if better(exp, best) {
 				best = exp
 			}
@@ -243,5 +282,6 @@ func (sc *scanner) bestWindow(gi int) cand {
 	if best.ok && best.conf < minConf {
 		return cand{}
 	}
+	best.far = far
 	return best
 }

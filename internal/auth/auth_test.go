@@ -42,7 +42,7 @@ func TestKeyRoundTripAndFormat(t *testing.T) {
 	// bad variants all fail the same way
 	for name, k := range map[string]string{
 		"empty":       "",
-		"wrong tail":  key[:len(key)-1] + "A",
+		"wrong tail":  key[:len(key)-1] + otherChar(key[len(key)-1]),
 		"other agent": strings.Replace(key, "billing", "ops", 1),
 		"unknown":     "tw_nobody_" + strings.Repeat("a", 43),
 		"no prefix":   key[3:],
@@ -291,4 +291,13 @@ func BenchmarkAuthenticate(b *testing.B) {
 			b.Fatal("rejected")
 		}
 	}
+}
+
+// otherChar returns a base64url character different from c (the old "append A" form was
+// the identical key one time in 64).
+func otherChar(c byte) string {
+	if c == 'A' {
+		return "B"
+	}
+	return "A"
 }

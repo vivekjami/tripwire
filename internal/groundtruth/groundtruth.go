@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf16"
@@ -39,7 +41,12 @@ type Stream struct {
 	TextLen   int    `json:"text_len"`
 	TextHash  string `json:"text_hash"`  // sha256 of the full decoded text (UTF-8)
 	EventEnds []int  `json:"event_ends"` // cumulative decoded-byte offset after each content event
-	Spans     []Span `json:"spans,omitempty"`
+	// GapHashes are HashText of the benign segments around the spans: before the first,
+	// between consecutive spans, after the last (len(Spans)+1 entries; Gaps[i] is the text
+	// between span i-1 and span i). They let CheckStrict prove that nothing OUTSIDE the
+	// injected values was altered even when the values themselves were redacted.
+	GapHashes []string `json:"gap_hashes,omitempty"`
+	Spans     []Span   `json:"spans,omitempty"`
 }
 
 // HashValue returns the short hash used in Span.Hash.
@@ -272,4 +279,86 @@ func decodeRune(b []byte) (int, int) {
 		return -1, 0
 	}
 	return int(r), n
+}
+
+// GapHashesOf computes Stream.GapHashes for text and spans (spans sorted by offset, disjoint).
+func GapHashesOf(text string, spans []Span) []string {
+	sp := append([]Span(nil), spans...)
+	sort.Slice(sp, func(i, j int) bool { return sp[i].Offset < sp[j].Offset })
+	out := make([]string, 0, len(sp)+1)
+	pos := 0
+	for _, s := range sp {
+		if s.Offset < pos || s.Offset+s.Len > len(text) {
+			return nil // overlapping or out-of-range spans: no structural claim
+		}
+		out = append(out, HashText(text[pos:s.Offset]))
+		pos = s.Offset + s.Len
+	}
+	return append(out, HashText(text[pos:]))
+}
+
+// placeholderRE matches the default redaction rendering of a span.
+var placeholderRE = regexp.MustCompile(`^\[REDACTED:[A-Za-z0-9_.]+\]`)
+
+// CheckStrict is Check plus the structural benign-alteration proof for streams that carry
+// spans: the client text must be gap0 + placeholder + gap1 + ... + gapN, where each
+// placeholder replaces exactly one span and every gap is byte-identical to the generated
+// text. It reports Altered when that does not hold (text outside a span was changed, a span
+// was left in clear, or a placeholder is missing). It only understands the label style.
+func CheckStrict(gt *Stream, clientText string) Result {
+	r := Check(gt, clientText)
+	if len(gt.Spans) == 0 || len(gt.GapHashes) != len(gt.Spans)+1 {
+		return r
+	}
+	sp := append([]Span(nil), gt.Spans...)
+	sort.Slice(sp, func(i, j int) bool { return sp[i].Offset < sp[j].Offset })
+	gapLen := make([]int, 0, len(sp)+1)
+	pos := 0
+	for _, s := range sp {
+		gapLen = append(gapLen, s.Offset-pos)
+		pos = s.Offset + s.Len
+	}
+	gapLen = append(gapLen, gt.TextLen-pos)
+	if !matchStrict(clientText, gt.GapHashes, gapLen, 0) {
+		r.Altered = true
+	}
+	return r
+}
+
+// separatorHashes are the HashText of the one-byte separators the detector joins numbers with.
+var separatorHashes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range []string{" ", "-", ".", "/"} {
+		m[HashText(c)] = true
+	}
+	return m
+}()
+
+// matchStrict checks rest against gap[i] + placeholder + gap[i+1] + ... A one-byte separator
+// gap between two spans may be swallowed by a single merged placeholder (the detector
+// redacts two adjacent numbers whose digits overlap a third valid window as ONE span).
+func matchStrict(rest string, hashes []string, gapLen []int, i int) bool {
+	n := gapLen[i]
+	if n > len(rest) || HashText(rest[:n]) != hashes[i] {
+		return false
+	}
+	rest = rest[n:]
+	if i == len(gapLen)-1 {
+		return rest == ""
+	}
+	loc := placeholderRE.FindStringIndex(rest)
+	if loc == nil {
+		return false
+	}
+	rest = rest[loc[1]:]
+	if matchStrict(rest, hashes, gapLen, i+1) {
+		return true
+	}
+	// merged with the next span: the next gap is a lone separator inside the same placeholder
+	for j := i + 1; j < len(gapLen)-1 && gapLen[j] == 1 && separatorHashes[hashes[j]]; j++ {
+		if matchStrict(rest, hashes[:], gapLen, j+1) { // placeholder j consumed by the merge
+			return true
+		}
+	}
+	return false
 }

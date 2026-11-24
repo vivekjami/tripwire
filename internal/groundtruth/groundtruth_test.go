@@ -165,3 +165,28 @@ func TestSampledUniformForStructuredIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckStrictStructure(t *testing.T) {
+	text := "id 4000 0015 8510 5000 0023 7702 end"
+	spans := []Span{{Class: "A", Value: "4000 0015 8510", Offset: 3, Len: 14}, {Class: "B", Value: "5000 0023 7702", Offset: 18, Len: 14}}
+	gt := &Stream{TextLen: len(text), TextHash: HashText(text), Spans: spans, GapHashes: GapHashesOf(text, spans)}
+	for name, c := range map[string]struct {
+		client  string
+		altered bool
+	}{
+		"two placeholders":             {"id [REDACTED:A] [REDACTED:B] end", false},
+		"one merged placeholder":       {"id [REDACTED:PCI.PAN] end", false},
+		"text before changed":          {"ix [REDACTED:A] [REDACTED:B] end", true},
+		"text after changed":           {"id [REDACTED:A] [REDACTED:B] fin", true},
+		"separator changed":            {"id [REDACTED:A]_[REDACTED:B] end", true},
+		"span left in clear":           {"id [REDACTED:A] 5000 0023 7702 end", true},
+		"residue after merged":         {"id [REDACTED:PCI.PAN] 7702 end", true},
+		"missing placeholder":          {"id  end", true},
+		"merged but gap not separator": {"id [REDACTED:A]xx end", true},
+	} {
+		got := CheckStrict(gt, c.client)
+		if got.Altered != c.altered {
+			t.Errorf("%s: altered=%v want %v (%q)", name, got.Altered, c.altered, c.client)
+		}
+	}
+}

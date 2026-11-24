@@ -95,7 +95,10 @@ func TestStreamEndToEndWithMock(t *testing.T) {
 	}
 }
 
-// Whatever the upstream wrote, byte for byte, is what the client receives.
+// Whatever the upstream wrote, byte for byte, is what the client receives, with one
+// documented exception (AMD-027): a surrogate pair split across two events is delivered
+// whole in the second one, because forwarding the halves verbatim cannot be kept consistent
+// when the second half's event is rewritten.
 func TestStreamForwardsEventsVerbatim(t *testing.T) {
 	pieces := []string{
 		": keep-alive comment\n\n",
@@ -107,7 +110,10 @@ func TestStreamForwardsEventsVerbatim(t *testing.T) {
 		"data: " + chunkRaw(`\ude00`) + "\n\n",
 		"data: [DONE]\n\n",
 	}
-	want := strings.Join(pieces, "")
+	wantPieces := append([]string(nil), pieces...)
+	wantPieces[5] = "data: " + chunkJSON(0, "") + "\n\n"
+	wantPieces[6] = "data: " + chunkJSON(0, "😀") + "\n\n"
+	want := strings.Join(wantPieces, "")
 	r, _ := startAPI(t, sseUpstream(pieces, 0, nil), nil)
 	got := readAll(streamPost(t, r, streamReq))
 	if got != want {

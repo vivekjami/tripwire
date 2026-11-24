@@ -39,6 +39,9 @@ func (u *Unescaper) Reset() { *u = Unescaper{} }
 // partial UTF-8 sequence or an unpaired high surrogate).
 func (u *Unescaper) Pending() bool { return u.state != stNormal || u.pendHigh != 0 }
 
+// HighPending reports whether a high surrogate is waiting for its low half.
+func (u *Unescaper) HighPending() bool { return u.pendHigh != 0 }
+
 func (u *Unescaper) flushHigh(dst []byte) []byte {
 	if u.pendHigh != 0 {
 		dst = utf8.AppendRune(dst, utf8.RuneError)
