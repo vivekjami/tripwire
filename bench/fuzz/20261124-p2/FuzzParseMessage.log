@@ -196,3 +196,10 @@ fuzz: elapsed: 9m39s, execs: 6610350 (10552/sec), new interesting: 217 (total: 4
 fuzz: elapsed: 9m42s, execs: 6642359 (10668/sec), new interesting: 217 (total: 401)
 fuzz: elapsed: 9m45s, execs: 6675681 (11109/sec), new interesting: 217 (total: 401)
 fuzz: elapsed: 9m48s, execs: 6713101 (12472/sec), new interesting: 218 (total: 402)
+fuzz: elapsed: 9m51s, execs: 6749518 (12141/sec), new interesting: 219 (total: 403)
+fuzz: elapsed: 9m54s, execs: 6790787 (13755/sec), new interesting: 219 (total: 403)
+fuzz: elapsed: 9m57s, execs: 6830383 (13201/sec), new interesting: 219 (total: 403)
+fuzz: elapsed: 10m0s, execs: 6865285 (11631/sec), new interesting: 219 (total: 403)
+fuzz: elapsed: 10m0s, execs: 6865285 (0/sec), new interesting: 219 (total: 403)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/mcp	600.208s

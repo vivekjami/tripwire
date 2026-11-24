@@ -196,3 +196,10 @@ fuzz: elapsed: 9m39s, execs: 1918712 (348/sec), new interesting: 192 (total: 672
 fuzz: elapsed: 9m42s, execs: 1926580 (2619/sec), new interesting: 195 (total: 675)
 fuzz: elapsed: 9m45s, execs: 1932655 (2027/sec), new interesting: 197 (total: 677)
 fuzz: elapsed: 9m48s, execs: 1945174 (4169/sec), new interesting: 199 (total: 679)
+fuzz: elapsed: 9m51s, execs: 1957292 (4043/sec), new interesting: 200 (total: 680)
+fuzz: elapsed: 9m54s, execs: 1957292 (0/sec), new interesting: 200 (total: 680)
+fuzz: elapsed: 9m57s, execs: 1957292 (0/sec), new interesting: 200 (total: 680)
+fuzz: elapsed: 10m0s, execs: 1957673 (127/sec), new interesting: 201 (total: 681)
+fuzz: elapsed: 10m1s, execs: 1957673 (0/sec), new interesting: 201 (total: 681)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/inspect	601.261s

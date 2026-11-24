@@ -196,3 +196,10 @@ fuzz: elapsed: 9m39s, execs: 17357146 (29514/sec), new interesting: 0 (total: 38
 fuzz: elapsed: 9m42s, execs: 17438788 (27269/sec), new interesting: 0 (total: 38)
 fuzz: elapsed: 9m45s, execs: 17517037 (26078/sec), new interesting: 0 (total: 38)
 fuzz: elapsed: 9m48s, execs: 17601700 (28227/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 9m51s, execs: 17699339 (32505/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 9m54s, execs: 17788460 (29752/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 9m57s, execs: 17884553 (32030/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 10m0s, execs: 17975966 (30457/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 10m0s, execs: 17975966 (0/sec), new interesting: 0 (total: 38)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/validate	600.140s
