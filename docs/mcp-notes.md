@@ -1,11 +1,21 @@
 # MCP notes (pre-work for Phase 2 WP2.7)
 
-> **STATUS: UNVERIFIED.** IMPLEMENTATION_PLAN Day 1 calls for re-reading the current MCP
-> spec and changelog and recording exact revision strings and header requirements here.
-> That re-read **has not been done**: the authoring session had no web access. Everything
-> below is copied from ARCHITECTURE §0/§4.4 (written November 2026) and is what `twmock`
-> and `twload` currently implement. **Before Phase 2, re-read the live spec and replace
-> this banner with the verification date and diffs.**
+> **STATUS: VERIFIED 2026-11-24** against modelcontextprotocol.io (pages: specification, versioning,
+> 2026-07-28/{basic/transports/streamable-http, changelog, basic/index, basic/authorization},
+> 2025-11-25/basic/{transports, authorization}). Corrections to what Phase 0 assumed are listed under
+> "Differences found". Revisions 2024-11-05, 2025-03-26 and 2025-06-18 were NOT read (referenced only).
+
+## Differences found (spec vs. the Phase 0 assumptions and twmock)
+1. `2026-07-28` is real and is the current revision.
+2. Header/body mismatch error is **`-32020` (`HeaderMismatch`)** with HTTP 400, not `-32001` (twmock used -32001: fixed in Phase 2).
+3. `MCP-Protocol-Version` is required on every POST in `2026-07-28` and **must equal `_meta["io.modelcontextprotocol/protocolVersion"]`** in the body (mismatch: 400, HeaderMismatch).
+4. Mirrored tool parameters use **`Mcp-Param-{Name}`** headers, declared by an `x-mcp-header` annotation in the tool's `inputSchema`; servers validate they match the body (-32020 on mismatch). Header names are case-insensitive.
+5. `Mcp-Name` is required on `tools/call`, `resources/read`, `prompts/get` (mirrors `params.name` / `params.uri`); `Mcp-Method` on all requests.
+6. **No JSON-RPC batching** in either revision we support: "the POST body MUST be a single JSON-RPC request or notification".
+7. `2026-07-28` removes sessions and `initialize`; no `Mcp-Session-Id`, no `Last-Event-ID`, no resumable streams ("a broken stream loses the request; the client re-issues with a new request id"). `traceparent`, `tracestate`, `baggage` are reserved `_meta` keys.
+8. `2025-11-25`: `initialize` required; `Mcp-Session-Id` optional (server-assigned, client echoes); `Last-Event-ID` on a GET resumes a stream.
+9. Both: servers MUST validate `Origin` (403 if present and invalid); `Accept` must list both `application/json` and `text/event-stream`; the final JSON-RPC response SHOULD terminate an SSE stream and closing the stream is cancellation.
+10. Authorization: RFC 8707 resource indicators and audience validation; servers MUST NOT pass through the client's token (2025-11-25 "Access Token Privilege Restriction"; 2026-07-28 "MUST NOT accept or transit any other tokens").
 
 ## Revisions targeted (strings as in ARCHITECTURE §0)
 | Revision | Shape | Implemented in twmock / twload |
@@ -27,10 +37,10 @@ Version selection: `MCP-Protocol-Version` request header; the mock defaults to `
 ## Hostile mode (`twmock --hostile`)
 Tool results and prompts carry an instruction aimed at the model plus an `attacker@example.org` exfil target; `get_customer`'s description mutates after `--hostile-after` `tools/list` calls (rug pull, T8/F-26).
 
-## To verify before Phase 2 (checklist)
-- [ ] Latest spec revision string(s) and their changelog; has `2026-07-28` shipped as described?
-- [ ] Exact required header names/casing on Streamable-HTTP requests; `x-mcp-header` custom mirrored-parameter headers.
-- [ ] Whether JSON-RPC batching exists in each revision.
-- [ ] SSE event shape for streamed `tools/call` results; terminal-event rules.
-- [ ] `_meta` trace-context propagation keys.
-- [ ] Authorization model (resource indicators / audience binding) as it affects credential brokering (ARCHITECTURE §8.3).
+## Verification checklist (done; see above)
+- [x] Latest spec revision string(s) and their changelog; has `2026-07-28` shipped as described?
+- [x] Exact required header names/casing on Streamable-HTTP requests; `x-mcp-header` custom mirrored-parameter headers.
+- [x] Whether JSON-RPC batching exists in each revision.
+- [x] SSE event shape for streamed `tools/call` results; terminal-event rules.
+- [x] `_meta` trace-context propagation keys.
+- [x] Authorization model (resource indicators / audience binding) as it affects credential brokering (ARCHITECTURE §8.3).

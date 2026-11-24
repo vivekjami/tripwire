@@ -69,7 +69,7 @@ func (s *Server) newInspection() (*inspection, error) {
 		in.wouldHave.WithLabelValues(cl.String())
 	}
 	for _, st := range []string{"request", "response", "stream"} {
-		for _, r := range []string{"policy", "tool_not_allowed", "too_many_matches", "bad_event"} {
+		for _, r := range []string{"policy", "tool_not_allowed", "too_many_matches", "bad_event", "hosted_mcp"} {
 			in.blocks.WithLabelValues(st, r)
 		}
 	}

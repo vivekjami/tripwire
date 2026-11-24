@@ -227,3 +227,66 @@ func WalkResponse(doc []byte, lim jsonscan.Limits, w Walker) error {
 	})
 	return werr
 }
+
+// ParseResponsesRequest strictly validates a Responses API request body and extracts
+// routing fields. The body must be an object with a model; it must carry `input`,
+// `previous_response_id` or `prompt` (otherwise there is nothing to answer).
+func ParseResponsesRequest(doc []byte, lim jsonscan.Limits) (*Request, error) {
+	root, err := jsonscan.Validate(doc, lim)
+	if err != nil {
+		return nil, bad("invalid_json", "request body is not acceptable JSON: %v", err)
+	}
+	if root.Kind != jsonscan.Object {
+		return nil, bad("invalid_request", "request body must be a JSON object")
+	}
+	r := &Request{Doc: doc, Root: root}
+	m, ok := jsonscan.Lookup(doc, root, "model")
+	if !ok || m.Kind != jsonscan.String {
+		return nil, bad("invalid_model", "model must be a string")
+	}
+	r.Model, _ = jsonscan.StringValue(doc, m)
+	if r.Model == "" || len(r.Model) > 256 {
+		return nil, bad("invalid_model", "model must be 1-256 bytes")
+	}
+	if s, ok := jsonscan.Lookup(doc, root, "stream"); ok {
+		v, isBool := jsonscan.Bool(s)
+		if !isBool {
+			return nil, bad("invalid_request", "stream must be a boolean")
+		}
+		r.Stream = v
+	}
+	has := false
+	for _, k := range []string{"input", "previous_response_id", "prompt"} {
+		if v, ok := jsonscan.Lookup(doc, root, k); ok && v.Kind != jsonscan.Null {
+			has = true
+		}
+	}
+	if !has {
+		return nil, bad("invalid_request", "one of input, previous_response_id or prompt is required")
+	}
+	return r, nil
+}
+
+// HostedMCP reports whether the request asks the PROVIDER to call an MCP server
+// (tools[].type == "mcp"): such calls never pass through the gateway.
+func HostedMCP(doc []byte) bool {
+	root, err := jsonscan.Validate(doc, jsonscan.DefaultLimits())
+	if err != nil {
+		return false
+	}
+	tools, ok := jsonscan.Lookup(doc, root, "tools")
+	if !ok || tools.Kind != jsonscan.Array {
+		return false
+	}
+	found := false
+	jsonscan.Elems(doc, tools, func(_ int, t jsonscan.Span) bool {
+		if tt, ok := jsonscan.Lookup(doc, t, "type"); ok {
+			if v, _ := jsonscan.StringValue(doc, tt); v == "mcp" {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}

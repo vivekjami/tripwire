@@ -96,7 +96,7 @@ func (g *guardedBody) Read(p []byte) (int, error) {
 
 var errStreamTooBig = errors.New("gateway: stream exceeds byte cap")
 
-func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent, up *upstream.Client, req *openai.Request) {
+func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent, up *upstream.Client, req *openai.Request, pr proto) {
 	m := a.sm
 	release, ok := a.s.AcquireStream(ag)
 	if !ok {
@@ -114,7 +114,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 	ctx, cancel := context.WithTimeout(r.Context(), lim.StreamDuration)
 	defer cancel()
 	resp, err := up.Do(ctx, upstream.Request{
-		Method: http.MethodPost, Path: "/v1/chat/completions", Body: req.Doc, ContentType: "application/json", Stream: true,
+		Method: http.MethodPost, Path: pr.path, Body: req.Doc, ContentType: "application/json", Stream: true,
 		RequestID: RequestIDFrom(r.Context()), Traceparent: r.Header.Get("Traceparent"),
 	})
 	if err != nil {
@@ -127,7 +127,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 	rs.markUpstream() // upstream headers received
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		m.total.WithLabelValues("upstream_status").Inc()
-		a.relayBounded(w, r, ctx, up, resp, start) // an upstream error (or a non-stream answer) is relayed like a non-stream response
+		a.relayBounded(w, r, ctx, up, resp, start, pr) // an upstream error (or a non-stream answer) is relayed like a non-stream response
 		return
 	}
 	a.upReqs.WithLabelValues(up.Name, "2xx").Inc()
@@ -150,7 +150,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 		p.rec = &decisionLog{}
 		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
 		declared := declaredTools(req.Doc)
-		p.insp = inspect.New(inspect.Config{
+		icfg := inspect.Config{
 			Mode: in.mode, MaxMatches: in.maxMatches, MaxHold: in.maxHold,
 			NewDecider: func(inspect.Kind) detect.Decider { return in.decider(snap, ag, policy.FromModel, dest, p.rec) },
 			ToolAllowed: func(name string) bool {
@@ -159,7 +159,13 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 				}
 				return declared != nil && declared[name] // a name the request never declared is a hallucination
 			},
-		})
+		}
+		if pr.name == protoResponses.name {
+			p.insp = inspect.NewResponses(icfg, in.decider(snap, ag, policy.FromModel, dest, p.rec), ag.Tenant, snap.Version)
+			p.responses = true
+		} else {
+			p.insp = inspect.New(icfg)
+		}
 	}
 	p.run()
 	if p.insp != nil {
@@ -172,8 +178,8 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 				rs.heldBytesMax = us
 			}
 		}
-		if p.primeOK { // a clean, completed stream: the client will resend this text next turn
-			if text, ok := p.insp.FinalContent(0); ok {
+		if ci, ok := p.insp.(*inspect.ChatInspector); ok && p.primeOK { // a clean, completed stream: the client will resend this text next turn
+			if text, ok := ci.FinalContent(0); ok {
 				inspect.Prime(in.cache, ag.Tenant, polVer, inspect.DocText, text)
 			}
 		}
@@ -245,15 +251,16 @@ type pump struct {
 	nPend                 int
 
 	// inspection (nil when disabled)
-	insp    *inspect.ChatInspector
-	rec     *decisionLog
-	mu      sync.Mutex // serializes the loop and the max-hold timer
-	timer   *time.Timer
-	done    bool
-	broken  bool // a write failed (client gone or too slow)
-	dirty   bool // bytes written but not yet flushed
-	obuf    []byte
-	primeOK bool
+	insp      inspect.StreamInspector
+	responses bool // the Responses protocol: no [DONE]; a terminal event ends the stream
+	rec       *decisionLog
+	mu        sync.Mutex // serializes the loop and the max-hold timer
+	timer     *time.Timer
+	done      bool
+	broken    bool // a write failed (client gone or too slow)
+	dirty     bool // bytes written but not yet flushed
+	obuf      []byte
+	primeOK   bool
 }
 
 func (p *pump) flushCounters() {
@@ -376,7 +383,11 @@ func (p *pump) handle(ev sse.Event, err error, recvd time.Time) bool {
 			p.fail("upstream_stalled", "upstream stopped sending data", "idle")
 		case errors.Is(err, io.EOF):
 			p.release()
-			p.fail("upstream_incomplete", "upstream ended the stream without [DONE]", "no_done")
+			if p.responses {
+				p.fail("upstream_incomplete", "upstream ended the stream without a terminal event", "no_done")
+			} else {
+				p.fail("upstream_incomplete", "upstream ended the stream without [DONE]", "no_done")
+			}
 		default:
 			p.release()
 			p.fail("upstream_error", "upstream stream failed", "upstream_error")
@@ -407,6 +418,17 @@ func (p *pump) handle(ev sse.Event, err error, recvd time.Time) bool {
 		if p.insp != nil {
 			if v := p.insp.Event(ev.Data, p.sc.Locs, p.emitter(ev)); v.Blocked {
 				return p.blockStream(v, ev)
+			}
+			if p.insp.Done() { // a Responses terminal event: it has been forwarded, the stream is over
+				p.pendRecv[p.nPend] = recvd
+				p.nPend++
+				if err := p.commit(); err != nil {
+					p.finish("client_slow_or_gone")
+					return true
+				}
+				p.primeOK = true
+				p.finish("ok")
+				return true
 			}
 		} else {
 			if err := p.a.swalker.Event(ev.Data, p.sc.Locs); err != nil {
@@ -507,6 +529,10 @@ func (p *pump) blockStream(v inspect.Verdict, _ sse.Event) bool {
 	p.finish("blocked")
 	if p.insp != nil {
 		p.insp.AbortEvents(p.emitter(sse.Event{}))
+	}
+	if p.responses { // Responses streams have no [DONE]: the response.failed event IS the protocol
+		_ = p.commit()
+		return true
 	}
 	e := struct {
 		Error struct {

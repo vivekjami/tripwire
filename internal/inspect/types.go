@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/jsonscan"
 )
 
 // Mode is how a held event is presented to the client (ARCHITECTURE §5.6).
@@ -54,10 +55,11 @@ const (
 	ReasonToolNotAllowed
 	ReasonTooManyMatches
 	ReasonBadEvent
+	ReasonHostedMCP
 )
 
 func (r Reason) String() string {
-	return [...]string{"none", "policy", "tool_not_allowed", "too_many_matches", "bad_event"}[r]
+	return [...]string{"none", "policy", "tool_not_allowed", "too_many_matches", "bad_event", "hosted_mcp"}[r]
 }
 
 // Verdict is the result of processing an event.
@@ -102,3 +104,20 @@ type Config struct {
 	MaxHold     time.Duration // held candidates older than this are resolved as-is
 	Now         func() time.Time
 }
+
+// StreamInspector is what the gateway's stream loop needs from an inspector;
+// ChatInspector and ResponsesInspector implement it.
+type StreamInspector interface {
+	Event(data []byte, locs []jsonscan.Loc, emit Emit) Verdict
+	Finish(emit Emit) Verdict
+	Expire(emit Emit) Verdict
+	HeldSince() (time.Time, bool)
+	AbortEvents(emit Emit)
+	Stats() Stats
+	Done() bool
+}
+
+var (
+	_ StreamInspector = (*ChatInspector)(nil)
+	_ StreamInspector = (*ResponsesInspector)(nil)
+)

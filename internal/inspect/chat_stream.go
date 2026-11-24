@@ -56,11 +56,18 @@ type choiceState struct {
 	tools   []*toolState
 }
 
+// core is the state and logic shared by the chat and Responses inspectors.
+type core struct {
+	cfg        Config
+	stats      Stats
+	blocked    Verdict
+	lastDetect detect.Class
+}
+
 // ChatInspector processes the events of ONE streamed chat completion.
 type ChatInspector struct {
-	cfg     Config
+	core
 	choices []*choiceState
-	stats   Stats
 
 	tmpl  []byte // {"id":..,"object":..,"created":..,"model":..  (without a trailing comma)
 	haveT bool
@@ -74,9 +81,6 @@ type ChatInspector struct {
 	outs   []locOut
 	fins   []int32
 	synths []synthItem
-
-	blocked    Verdict
-	lastDetect detect.Class
 }
 
 type editRef struct{ s, e, off, n int }
@@ -88,14 +92,14 @@ func New(cfg Config) *ChatInspector {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &ChatInspector{cfg: cfg}
+	return &ChatInspector{core: core{cfg: cfg}}
 }
 
 // Stats returns the counters so far.
 func (c *ChatInspector) Stats() Stats { return c.stats }
 
 type countingDecider struct {
-	c     *ChatInspector
+	c     *core
 	inner detect.Decider
 	ts    *textStream
 }
@@ -116,7 +120,7 @@ func (d countingDecider) Decide(x detect.Detection) detect.Decision {
 	return dec
 }
 
-func (c *ChatInspector) initStream(ts *textStream, k Kind) {
+func (c *core) initStream(ts *textStream, k Kind) {
 	ts.kind = k
 	ts.quote = k == KindToolArgs
 	var inner detect.Decider = detect.DeciderFunc(func(detect.Detection) detect.Decision { return detect.Decision{} })
@@ -157,7 +161,7 @@ func (cs *choiceState) tool(c *ChatInspector, idx int32) *toolState {
 // feed decodes a raw JSON string body, runs it through the hold-back stream and
 // returns the decoded fragment and the releasable text (both valid until the
 // next feed on the same stream).
-func (c *ChatInspector) feed(ts *textStream, raw []byte) (frag, out []byte, v Verdict) {
+func (c *core) feed(ts *textStream, raw []byte) (frag, out []byte, v Verdict) {
 	var err error
 	ts.frag, err = ts.un.Feed(ts.frag[:0], raw)
 	if err != nil {
@@ -171,7 +175,7 @@ func (c *ChatInspector) feed(ts *textStream, raw []byte) (frag, out []byte, v Ve
 // maxAcc bounds the text remembered for cache priming.
 const maxAcc = 64 << 10
 
-func (c *ChatInspector) accumulate(ts *textStream, out []byte) {
+func (c *core) accumulate(ts *textStream, out []byte) {
 	if ts.kind != KindContent || ts.over || len(out) == 0 {
 		return
 	}
@@ -198,7 +202,7 @@ func (c *ChatInspector) FinalContent(choice int32) ([]byte, bool) {
 }
 
 // after updates hold bookkeeping and converts a stream error into a verdict.
-func (c *ChatInspector) after(ts *textStream, err error) Verdict {
+func (c *core) after(ts *textStream, err error) Verdict {
 	if h := ts.st.Held(); h > c.stats.HeldMax {
 		c.stats.HeldMax = h
 	}
@@ -222,7 +226,7 @@ func (c *ChatInspector) after(ts *textStream, err error) Verdict {
 
 // flushStream ends a stream's text: the Unescaper's pending half becomes U+FFFD,
 // and everything held is evaluated and released.
-func (c *ChatInspector) flushStream(ts *textStream) (out []byte, v Verdict) {
+func (c *core) flushStream(ts *textStream) (out []byte, v Verdict) {
 	var err error
 	ts.frag, err = ts.un.Flush(ts.frag[:0])
 	if err != nil {
@@ -651,3 +655,6 @@ func (c *ChatInspector) AbortEvents(emit Emit) {
 		emit(Synthesized, b)
 	}
 }
+
+// Done reports whether the stream ended by itself (chat streams end with [DONE], handled by the caller).
+func (c *ChatInspector) Done() bool { return false }

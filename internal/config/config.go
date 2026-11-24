@@ -101,6 +101,9 @@ type Inspect struct {
 	MaxHold    time.Duration `yaml:"max_hold"`    // a held candidate older than this is resolved as-is (default 250ms)
 	MaxMatches int           `yaml:"max_matches"` // detections per request before it is refused (default 4096)
 	CacheBytes int64         `yaml:"cache_bytes"` // message-detection cache budget (default 64MiB; 0 disables)
+	// HostedMCP says what to do with a Responses request whose tools[] contain type "mcp": the provider
+	// would call that MCP server directly, bypassing the gateway's MCP inspection. block (default) | allow.
+	HostedMCP string `yaml:"hosted_mcp"`
 }
 
 // On reports whether inspection is enabled.
@@ -204,7 +207,7 @@ func Defaults() Config {
 			BodyBytes: 8 << 20, ResponseBytes: 16 << 20, DecompressRatio: 20, EventBytes: 1 << 20, StreamBytes: 64 << 20, StreamDuration: 10 * time.Minute, StreamIdle: 120 * time.Second, WriteDeadline: 10 * time.Second, DrainTimeout: 30 * time.Second,
 			GlobalInflight: 60000,
 		},
-		Inspect: Inspect{EventMode: "empty-delta", MaxHold: 250 * time.Millisecond, MaxMatches: 4096, CacheBytes: 64 << 20},
+		Inspect: Inspect{HostedMCP: "block", EventMode: "empty-delta", MaxHold: 250 * time.Millisecond, MaxMatches: 4096, CacheBytes: 64 << 20},
 		Lineage: Lineage{Sink: "null", RingSize: 1 << 16, BatchRows: 50000, FlushInterval: 750 * time.Millisecond, Writers: 2},
 	}
 }
@@ -383,6 +386,9 @@ func (c *Config) validate(root *yaml.Node) Errors {
 	case "empty-delta", "elide", "coalesce":
 	default:
 		add("inspect.event_mode", "must be empty-delta, elide or coalesce", "inspect", "event_mode")
+	}
+	if c.Inspect.HostedMCP != "block" && c.Inspect.HostedMCP != "allow" {
+		add("inspect.hosted_mcp", "must be block or allow", "inspect", "hosted_mcp")
 	}
 	if c.Inspect.MaxHold <= 0 || c.Inspect.MaxMatches <= 0 || c.Inspect.CacheBytes < 0 {
 		add("inspect", "max_hold and max_matches must be > 0, cache_bytes >= 0", "inspect")

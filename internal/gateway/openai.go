@@ -74,6 +74,7 @@ func (s *Server) newChatAPI() (*chatAPI, error) {
 func (a *chatAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", a.method(http.MethodPost, a.chat))
+	mux.HandleFunc("/v1/responses", a.method(http.MethodPost, a.responses))
 	mux.HandleFunc("/v1/models", a.method(http.MethodGet, a.models))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, http.StatusNotFound, "invalid_request_error", "not_found", "unknown route")
@@ -171,7 +172,22 @@ func jsonContentType(h http.Header) bool {
 	return true
 }
 
-func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request) {
+// proto describes one OpenAI-style surface served by the same pipeline.
+type proto struct {
+	name  string
+	path  string
+	parse func([]byte, jsonscan.Limits) (*openai.Request, error)
+}
+
+var (
+	protoChat      = proto{"chat", "/v1/chat/completions", openai.ParseChatRequest}
+	protoResponses = proto{"responses", "/v1/responses", openai.ParseResponsesRequest}
+)
+
+func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request)      { a.serve(w, r, protoChat) }
+func (a *chatAPI) responses(w http.ResponseWriter, r *http.Request) { a.serve(w, r, protoResponses) }
+
+func (a *chatAPI) serve(w http.ResponseWriter, r *http.Request, pr proto) {
 	ag := AgentFrom(r.Context())
 	if !jsonContentType(r.Header) {
 		writeErr(w, http.StatusUnsupportedMediaType, "invalid_request_error", "unsupported_media_type", "Content-Type must be application/json")
@@ -185,7 +201,7 @@ func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request) {
 	if st != nil {
 		st.bytesIn = uint32(len(body))
 	}
-	req, err := openai.ParseChatRequest(body, a.lim)
+	req, err := pr.parse(body, a.lim)
 	if err != nil {
 		var ve *openai.ValidationError
 		if errors.As(err, &ve) {
@@ -200,8 +216,16 @@ func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request) {
 		modelNotFound(w)
 		return
 	}
-	if err := openai.WalkRequest(req, a.walker); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_request_error", "blocked", "request blocked by policy")
+	if pr.name == protoChat.name {
+		if err := openai.WalkRequest(req, a.walker); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_request_error", "blocked", "request blocked by policy")
+			return
+		}
+	} else if a.s.cfg.Inspect.HostedMCP == "block" && openai.HostedMCP(req.Doc) {
+		// The provider would call that MCP server itself: the call, its arguments and its
+		// results would never cross the gateway. Refuse rather than silently lose inspection.
+		a.s.insp.blocks.WithLabelValues("request", inspect.ReasonHostedMCP.String()).Inc()
+		writeBlocked(w, r, http.StatusForbidden, "hosted_mcp_blocked", inspect.Verdict{Blocked: true, Reason: inspect.ReasonHostedMCP}, "")
 		return
 	}
 	// Inspect and rewrite the request BEFORE anything is forwarded: a block or a
@@ -237,20 +261,20 @@ func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request) {
 		st.timer.Mark(obs.StageScan)
 	}
 	if req.Stream {
-		a.stream(w, r, ag, up, req)
+		a.stream(w, r, ag, up, req, pr)
 		return
 	}
-	a.forwardJSON(w, r, up, req)
+	a.forwardJSON(w, r, up, req, pr)
 }
 
 func classOf(code int) string { return strconv.Itoa(code/100) + "xx" }
 
-func (a *chatAPI) forwardJSON(w http.ResponseWriter, r *http.Request, up *upstream.Client, req *openai.Request) {
+func (a *chatAPI) forwardJSON(w http.ResponseWriter, r *http.Request, up *upstream.Client, req *openai.Request, pr proto) {
 	ctx, cancel := context.WithTimeout(r.Context(), up.Timeout())
 	defer cancel()
 	start := time.Now()
 	resp, err := up.Do(ctx, upstream.Request{
-		Method: http.MethodPost, Path: "/v1/chat/completions", Body: req.Doc, ContentType: "application/json",
+		Method: http.MethodPost, Path: pr.path, Body: req.Doc, ContentType: "application/json",
 		RequestID: RequestIDFrom(r.Context()), Traceparent: r.Header.Get("Traceparent"),
 	})
 	if err != nil {
@@ -260,12 +284,12 @@ func (a *chatAPI) forwardJSON(w http.ResponseWriter, r *http.Request, up *upstre
 	}
 	defer resp.Body.Close()
 	stateFrom(r.Context()).markUpstream() // headers received
-	a.relayBounded(w, r, ctx, up, resp, start)
+	a.relayBounded(w, r, ctx, up, resp, start, pr)
 }
 
 // relayBounded forwards a bounded, validated, non-stream upstream response (also
 // used for error bodies of streaming calls).
-func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx context.Context, up *upstream.Client, resp *http.Response, start time.Time) {
+func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx context.Context, up *upstream.Client, resp *http.Response, start time.Time, pr proto) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, a.s.cfg.Limits.ResponseBytes+1))
 	a.upDur.WithLabelValues(up.Name).Observe(time.Since(start).Seconds())
 	a.upReqs.WithLabelValues(up.Name, classOf(resp.StatusCode)).Inc()
@@ -288,7 +312,13 @@ func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx conte
 		return
 	}
 	if resp.StatusCode/100 == 2 {
-		if err := openai.WalkResponse(raw, a.lim, a.walker); err != nil {
+		var werr error
+		if pr.name == protoChat.name {
+			werr = openai.WalkResponse(raw, a.lim, a.walker)
+		} else if root, err := jsonscan.Validate(raw, a.lim); err != nil || root.Kind != jsonscan.Object {
+			werr = openai.ErrBadResponse
+		}
+		if err := werr; err != nil {
 			if errors.Is(err, openai.ErrBadResponse) {
 				writeErr(w, http.StatusBadGateway, "server_error", "bad_upstream_response", "upstream returned a malformed response")
 			} else {

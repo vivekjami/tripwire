@@ -1,8 +1,17 @@
 # OpenAI wire-format notes (pre-work for Phase 1/2)
 
-> **STATUS: UNVERIFIED against current docs** (no web access in the authoring session; see
-> `docs/mcp-notes.md`). Sourced from ARCHITECTURE §0/§4.2-4.3 and what `twmock` emits.
-> Re-verify against the live API reference before Phase 1's SDK compatibility matrix.
+> **STATUS: PARTLY VERIFIED 2026-11-24.** Chat Completions chunk shape: verified against
+> developers.openai.com (chat streaming-events page). Responses event type strings and delta field
+> names: verified from the generated types of the official `openai` Python SDK (3.58.0) because the
+> reference page (2 MB) could not be read in full; the SSE framing (`event:` lines, absence of `[DONE]`)
+> is NOT confirmed from a primary source and the gateway handles both framings.
+
+## Verified facts
+- Chat chunk: `object:"chat.completion.chunk"`, fields `id, choices[], created, model, system_fingerprint?, service_tier?, obfuscation?, usage?`; `choices[]: {index, delta, finish_reason, logprobs}`; `delta: {role, content, refusal, audio, function_call (deprecated), tool_calls}`; `tool_calls[]: {index, id?, type?, function:{name?, arguments?}}`; `finish_reason` in {stop, length, tool_calls, content_filter, function_call}. A final chunk with an EMPTY `choices` array and a `usage` object appears with `stream_options.include_usage`; chat streams end with `data: [DONE]`.
+- Responses text-bearing delta events (wire strings; every one has `delta`, `item_id`, `output_index`, `sequence_number`): `response.output_text.delta` (+`content_index`, `logprobs`), `response.refusal.delta` (+`content_index`), `response.function_call_arguments.delta`, `response.reasoning_summary_text.delta` (+`summary_index`), `response.reasoning_text.delta` (+`content_index`), `response.mcp_call_arguments.delta`, `response.custom_tool_call_input.delta`, `response.code_interpreter_call_code.delta`, `response.audio.transcript.delta`.
+- Matching `.done` events carry the FULL text (`text` / `refusal` / `arguments`), `response.output_item.done` carries the whole item, and `response.completed|failed|incomplete` carry the whole `response` object (`output[]` items with `content[]` parts `{type:"output_text", text}` / `{type:"refusal", refusal}`). **These re-contain everything the deltas contained, so they must be inspected and redacted too.**
+- Other event types: `response.created, in_progress, queued, output_item.added/done, content_part.added/done, output_text.annotation.added (annotation: file_citation|url_citation|container_file_citation|file_path), mcp_call.in_progress/completed/failed, mcp_list_tools.*, web_search_call.*, file_search_call.*, image_generation_call.*, reasoning_summary_part.*, error`. Unknown event types are scanned with the generic string profile.
+- Hosted MCP: `tools[].type == "mcp"` with `server_label`, `server_url | connector_id | tunnel_id`, `require_approval`, `allowed_tools`, `authorization`, `headers`: the PROVIDER calls the MCP server, bypassing the gateway.
 
 ## Chat Completions (`POST /v1/chat/completions`)
 - Stream: SSE, each event `data: {chunk}\n\n`, chunk object `chat.completion.chunk`; first chunk `delta:{role:"assistant",content:""}`; content chunks `delta:{content:<fragment>}`; final chunk `delta:{}` with `finish_reason`; terminated by `data: [DONE]`.
