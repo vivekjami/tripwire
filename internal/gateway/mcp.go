@@ -747,13 +747,17 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 				end("ok", false)
 				return
 			}
+			if answered { // the final response terminates the stream; closing it is the end of the exchange
+				end("ok", false)
+				return
+			}
 			continue
 		}
 		var b []byte
 		if len(ev.ID) > 0 {
 			b = append(append(append(b, "id: "...), ev.ID...), '\n')
 		}
-		if !write(sse.AppendEvent(b, string(ev.Type), out)) {
+		if !write(sse.AppendEvent(b, string(ev.Type), out)) || answered {
 			end("ok", false)
 			return
 		}

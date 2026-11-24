@@ -532,3 +532,34 @@ func TestMCPJSONReplyThatIsNotAResponseIsRefused(t *testing.T) {
 		t.Fatalf("%d %s", got.code, got.body)
 	}
 }
+
+func TestMCPStreamEndsWithTheFinalResponseEvenIfTheUpstreamKeepsItOpen(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[],\"isError\":false}}\n\n")
+		w.(http.Flusher).Flush()
+		select { // a server that never closes the stream
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	done := make(chan mcpResp, 1)
+	go func() { done <- mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), s2026("tools/call", "echo")) }()
+	select {
+	case got := <-done:
+		if !strings.Contains(got.body, `"result"`) {
+			t.Fatalf("%s", got.body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the gateway kept the client waiting after the final response")
+	}
+}
