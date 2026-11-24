@@ -107,3 +107,50 @@ func TestUnknownModelIs404(t *testing.T) {
 		t.Fatalf("want 404, got %T %v", err, err)
 	}
 }
+
+// With redaction active (scripts/compat-p2.sh) the third-party client must see a normal stream whose
+// text carries the placeholder and no card digits, for every event mode.
+func TestStreamIsRedacted(t *testing.T) {
+	if os.Getenv("TW_REDACTION") != "1" {
+		t.Skip("set TW_REDACTION=1 (scripts/compat-p2.sh does this)")
+	}
+	c := client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	spec := `{"stream_id":"gosdk-red","events":30,"gap":"none","chunk":"adversarial","inject":[{"class":"PCI.PAN","count":2}]}`
+	st, err := c.CreateChatCompletionStream(ctx, openai.ChatCompletionRequest{Model: "gpt-4o", Stream: true,
+		Metadata: map[string]string{"tw_mock": spec},
+		Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: "hello"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var sb strings.Builder
+	for {
+		r, err := st.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Choices) > 0 {
+			sb.WriteString(r.Choices[0].Delta.Content)
+		}
+	}
+	text := sb.String()
+	if !strings.Contains(text, "[REDACTED:PCI.PAN]") {
+		t.Fatalf("no placeholder in %q", text)
+	}
+	digits := 0
+	for _, r := range text {
+		if r >= '0' && r <= '9' {
+			digits++
+			if digits >= 13 {
+				t.Fatalf("card digits reached the client: %q", text)
+			}
+		} else if r != ' ' && r != '-' {
+			digits = 0
+		}
+	}
+}

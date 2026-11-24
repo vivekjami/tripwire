@@ -1,4 +1,4 @@
-# SDK compatibility with redaction active, 2026-11-24T10:27:50Z, commit c9d7ba0, openai-python 3.58.0
+# SDK compatibility with redaction active, 2026-11-24T10:43:12Z, commit 8c61439, openai-python 3.58.0
 
 | event mode | case | result |
 |---|---|---|
@@ -14,6 +14,8 @@
 | empty-delta | responses hosted MCP tool refused (403) | PASS |
 | empty-delta | chat mid-stream block (content_filter / APIError, no leak) | PASS |
 | empty-delta | responses mid-stream block (response.failed, no leak) | PASS |
+| empty-delta | raw SSE consumer (curl -N): [DONE], placeholder, no card digits | PASS |
+| empty-delta | go-openai v1.44.0: stream + redacted stream | PASS |
 | elide | chat non-stream redacted | PASS |
 | elide | chat stream redacted (token) | PASS |
 | elide | chat stream redacted (per-char) | PASS |
@@ -26,6 +28,8 @@
 | elide | responses hosted MCP tool refused (403) | PASS |
 | elide | chat mid-stream block (content_filter / APIError, no leak) | PASS |
 | elide | responses mid-stream block (response.failed, no leak) | PASS |
+| elide | raw SSE consumer (curl -N): [DONE], placeholder, no card digits | PASS |
+| elide | go-openai v1.44.0: stream + redacted stream | PASS |
 | coalesce | chat non-stream redacted | PASS |
 | coalesce | chat stream redacted (token) | PASS |
 | coalesce | chat stream redacted (per-char) | PASS |
@@ -38,3 +42,5 @@
 | coalesce | responses hosted MCP tool refused (403) | PASS |
 | coalesce | chat mid-stream block (content_filter / APIError, no leak) | PASS |
 | coalesce | responses mid-stream block (response.failed, no leak) | PASS |
+| coalesce | raw SSE consumer (curl -N): [DONE], placeholder, no card digits | PASS |
+| coalesce | go-openai v1.44.0: stream + redacted stream | PASS |

@@ -37,6 +37,15 @@ YML
   for _ in $(seq 1 50); do curl -fs localhost:19290/readyz >/dev/null 2>&1 && break; sleep 0.1; done
   TW_GATEWAY_URL=http://127.0.0.1:18280 TW_API_KEY="$KEY" TW_EVENT_MODE=$mode TW_BLOCK=1 "$TW_PYTHON" scripts/compat/py_sdk_p2.py >"$W/py-$mode.out" 2>&1 || rc=1
   while IFS= read -r line; do echo "| $mode | ${line%%:*} |${line#*:} |" >>"$D/matrix-p2.md"; done <"$W/py-$mode.out"
+  # raw SSE consumer (curl -N): incremental, ends with [DONE], placeholder present, no card digits
+  spec='{"stream_id":"curl-red","events":30,"gap":"none","chunk":"adversarial","inject":[{"class":"PCI.PAN","count":2}]}'
+  curl -sN -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' http://127.0.0.1:18280/v1/chat/completions \
+    -d "{\"model\":\"gpt-4o\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"metadata\":{\"tw_mock\":$(printf '%s' "$spec" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}}" >"$W/curl-$mode.sse"
+  if tail -c 14 "$W/curl-$mode.sse" | grep -q '\[DONE\]' && grep -q 'REDACTED:PCI.PAN' "$W/curl-$mode.sse" && ! grep -Eq '[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{3,4}' "$W/curl-$mode.sse"; then r=PASS; else r=FAIL; rc=1; fi
+  echo "| $mode | raw SSE consumer (curl -N): [DONE], placeholder, no card digits | $r |" >>"$D/matrix-p2.md"
+  # third-party client (go-openai)
+  if (cd compat/gosdk && TW_REDACTION=1 TW_GATEWAY_URL=http://127.0.0.1:18280 TW_API_KEY="$KEY" go test -count=1 -run 'TestStream$|TestStreamIsRedacted' ./... >"$W/go-$mode.out" 2>&1); then r=PASS; else r=FAIL; rc=1; cat "$W/go-$mode.out"; fi
+  echo "| $mode | go-openai $(cd compat/gosdk && go list -m -f '{{.Version}}' github.com/sashabaranov/go-openai): stream + redacted stream | $r |" >>"$D/matrix-p2.md"
   kill $GW 2>/dev/null; wait $GW 2>/dev/null
 done
 cat "$D/matrix-p2.md"; exit $rc
