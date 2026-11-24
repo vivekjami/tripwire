@@ -20,6 +20,8 @@ var frozen = map[string]string{
 	"tw_stream_event_added_seconds": "histogram", "tw_stream_first_event_seconds": "histogram",
 	"tw_lineage_events_total": "counter", "tw_lineage_dropped_total": "counter", "tw_lineage_committed_total": "counter",
 	"tw_lineage_failed_total": "counter", "tw_lineage_queue_depth": "gauge", "tw_lineage_batch_rows": "histogram",
+	"tw_detections_total": "counter", "tw_policy_would_have_total": "counter", "tw_inspection_blocks_total": "counter",
+	"tw_inspect_cache_total": "counter", "tw_policy_reload_total": "counter",
 }
 
 func TestMetricNamesAreTheFrozenContract(t *testing.T) {

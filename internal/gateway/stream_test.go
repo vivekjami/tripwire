@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -432,7 +433,8 @@ func TestH2ManyConcurrentStreams(t *testing.T) {
 			}
 			defer resp.Body.Close()
 			br := bufio.NewReader(resp.Body)
-			last, next := time.Now(), 0
+			last := time.Now()
+			var text strings.Builder
 			for {
 				line, err := br.ReadString('\n')
 				if err != nil {
@@ -443,18 +445,27 @@ func TestH2ManyConcurrentStreams(t *testing.T) {
 					break
 				}
 				if strings.HasPrefix(line, "data: {") {
-					if !strings.Contains(line, fmt.Sprintf("t%02d ", next)) { // order preserved
+					var ch struct {
+						Choices []struct{ Delta struct{ Content string } }
+					}
+					if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ch) != nil || len(ch.Choices) != 1 {
 						bad.Add(1)
 						return
 					}
-					next++
+					text.WriteString(ch.Choices[0].Delta.Content)
 					if g := time.Since(last).Milliseconds(); g > worstGapMS.Load() {
 						worstGapMS.Store(g)
 					}
 					last = time.Now()
 				}
 			}
-			if next != events {
+			// Digits at an event boundary are held until their run closes, so events may be
+			// re-chunked; the client-visible text must still be complete and in order.
+			var want strings.Builder
+			for k := 0; k < events; k++ {
+				fmt.Fprintf(&want, "t%02d ", k)
+			}
+			if text.String() != want.String() {
 				bad.Add(1)
 			}
 		}(i)

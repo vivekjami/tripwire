@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -15,8 +16,11 @@ import (
 
 	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/config"
+	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/openai"
+	"github.com/vivekjami/tripwire/internal/policy"
 	"github.com/vivekjami/tripwire/internal/sse"
 	"github.com/vivekjami/tripwire/internal/upstream"
 )
@@ -123,7 +127,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 	rs.markUpstream() // upstream headers received
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		m.total.WithLabelValues("upstream_status").Inc()
-		a.relayBounded(w, ctx, up, resp, start) // an upstream error (or a non-stream answer) is relayed like a non-stream response
+		a.relayBounded(w, r, ctx, up, resp, start) // an upstream error (or a non-stream answer) is relayed like a non-stream response
 		return
 	}
 	a.upReqs.WithLabelValues(up.Name, "2xx").Inc()
@@ -139,7 +143,80 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 
 	p := &pump{a: a, m: m, w: w, rc: http.NewResponseController(w), dec: dec, sc: sc, rs: rs, lim: lim, body: body,
 		start: start, first: true, ctx: ctx, reqCtx: r.Context()}
+	var polVer uint32
+	if in := a.s.insp; in.on {
+		snap := in.pol.Load()
+		polVer = snap.Version
+		p.rec = &decisionLog{}
+		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
+		declared := declaredTools(req.Doc)
+		p.insp = inspect.New(inspect.Config{
+			Mode: in.mode, MaxMatches: in.maxMatches, MaxHold: in.maxHold,
+			NewDecider: func(inspect.Kind) detect.Decider { return in.decider(snap, ag, policy.FromModel, dest, p.rec) },
+			ToolAllowed: func(name string) bool {
+				if !ag.ToolAllowed(name) {
+					return false
+				}
+				return declared != nil && declared[name] // a name the request never declared is a hallucination
+			},
+		})
+	}
 	p.run()
+	if p.insp != nil {
+		in := a.s.insp
+		stt := p.insp.Stats()
+		if rs != nil {
+			rs.nDetect = uint16(min(stt.Detections, 65535))
+			rs.nActions = uint16(min(stt.Redactions+stt.Blocks, 65535))
+			if us := uint32(stt.HeldMax); us > rs.heldBytesMax {
+				rs.heldBytesMax = us
+			}
+		}
+		if p.primeOK { // a clean, completed stream: the client will resend this text next turn
+			if text, ok := p.insp.FinalContent(0); ok {
+				inspect.Prime(in.cache, ag.Tenant, polVer, inspect.DocText, text)
+			}
+		}
+	}
+}
+
+// declaredTools returns the function names the request offered the model (nil
+// when it offered none).
+func declaredTools(doc []byte) map[string]bool {
+	root, err := jsonscan.Validate(doc, jsonscan.DefaultLimits())
+	if err != nil {
+		return nil
+	}
+	var names map[string]bool
+	add := func(n string) {
+		if names == nil {
+			names = map[string]bool{}
+		}
+		names[n] = true
+	}
+	if tools, ok := jsonscan.Lookup(doc, root, "tools"); ok && tools.Kind == jsonscan.Array {
+		jsonscan.Elems(doc, tools, func(_ int, t jsonscan.Span) bool {
+			if fn, ok := jsonscan.Lookup(doc, t, "function"); ok {
+				if nm, ok := jsonscan.Lookup(doc, fn, "name"); ok {
+					if v, ok := jsonscan.StringValue(doc, nm); ok {
+						add(v)
+					}
+				}
+			}
+			return true
+		})
+	}
+	if fns, ok := jsonscan.Lookup(doc, root, "functions"); ok && fns.Kind == jsonscan.Array { // legacy
+		jsonscan.Elems(doc, fns, func(_ int, f jsonscan.Span) bool {
+			if nm, ok := jsonscan.Lookup(doc, f, "name"); ok {
+				if v, ok := jsonscan.StringValue(doc, nm); ok {
+					add(v)
+				}
+			}
+			return true
+		})
+	}
+	return names
 }
 
 // pump is the single read-inspect-write loop of one stream (ADR-18). It is a
@@ -166,6 +243,17 @@ type pump struct {
 	pendEvents, pendBytes float64
 	pendRecv              [64]time.Time // when each written-but-unflushed event was fully received
 	nPend                 int
+
+	// inspection (nil when disabled)
+	insp    *inspect.ChatInspector
+	rec     *decisionLog
+	mu      sync.Mutex // serializes the loop and the max-hold timer
+	timer   *time.Timer
+	done    bool
+	broken  bool // a write failed (client gone or too slow)
+	dirty   bool // bytes written but not yet flushed
+	obuf    []byte
+	primeOK bool
 }
 
 func (p *pump) flushCounters() {
@@ -199,6 +287,7 @@ func (p *pump) write(b []byte) error {
 }
 
 func (p *pump) commit() error {
+	p.dirty = false
 	err := p.rc.Flush()
 	now := time.Now()
 	for i := 0; i < p.nPend; i++ {
@@ -244,67 +333,252 @@ func (p *pump) fail(code, msg, result string) {
 
 func (p *pump) run() {
 	defer p.flushCounters()
+	defer func() {
+		p.mu.Lock()
+		p.done = true
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		p.mu.Unlock()
+	}()
 	for {
-		ev, err := p.dec.Next()
+		ev, err := p.dec.Next() // blocks; no lock is held while waiting for the upstream
 		recvd := time.Now()
-		if err != nil {
-			switch {
-			case p.body != nil && p.body.over:
-				p.fail("stream_too_large", "stream exceeded the size limit", "too_large")
-			case errors.Is(err, sse.ErrEventTooLarge):
-				p.fail("event_too_large", "upstream event exceeded the size limit", "event_too_large")
-			case p.ctx.Err() != nil && p.reqCtx.Err() != nil:
-				p.finish("client_gone")
-			case errors.Is(p.ctx.Err(), context.DeadlineExceeded):
-				p.fail("stream_timeout", "stream exceeded the time limit", "timeout")
-			case p.ctx.Err() != nil:
-				p.fail("upstream_stalled", "upstream stopped sending data", "idle")
-			case errors.Is(err, io.EOF):
-				p.fail("upstream_incomplete", "upstream ended the stream without [DONE]", "no_done")
-			default:
-				p.fail("upstream_error", "upstream stream failed", "upstream_error")
-			}
+		p.mu.Lock()
+		stop := p.handle(ev, err, recvd)
+		if !stop {
+			p.arm()
+		}
+		stop = stop || p.broken
+		p.mu.Unlock()
+		if stop {
 			return
 		}
-		if ev.HasData {
-			if bytes.Equal(ev.Data, doneMarker) {
-				if err := p.flush(ev.Raw); err != nil {
-					p.finish("client_gone")
-					return
+	}
+}
+
+// handle processes one decoded event (or the error that ended the stream). The
+// caller holds p.mu. It reports whether the stream is over.
+func (p *pump) handle(ev sse.Event, err error, recvd time.Time) bool {
+	if err != nil {
+		switch {
+		case p.body != nil && p.body.over:
+			p.fail("stream_too_large", "stream exceeded the size limit", "too_large")
+		case errors.Is(err, sse.ErrEventTooLarge):
+			p.fail("event_too_large", "upstream event exceeded the size limit", "event_too_large")
+		case p.ctx.Err() != nil && p.reqCtx.Err() != nil:
+			p.finish("client_gone")
+		case errors.Is(p.ctx.Err(), context.DeadlineExceeded):
+			p.release()
+			p.fail("stream_timeout", "stream exceeded the time limit", "timeout")
+		case p.ctx.Err() != nil:
+			p.release()
+			p.fail("upstream_stalled", "upstream stopped sending data", "idle")
+		case errors.Is(err, io.EOF):
+			p.release()
+			p.fail("upstream_incomplete", "upstream ended the stream without [DONE]", "no_done")
+		default:
+			p.release()
+			p.fail("upstream_error", "upstream stream failed", "upstream_error")
+		}
+		return true
+	}
+	if ev.HasData {
+		if bytes.Equal(ev.Data, doneMarker) {
+			if p.insp != nil {
+				if v := p.insp.Finish(p.emitter(ev)); v.Blocked {
+					return p.blockStream(v, ev)
 				}
-				p.pendEvents++
-				p.pendBytes += float64(len(ev.Raw))
-				p.finish("ok")
-				return
 			}
-			if _, err := p.sc.Scan(ev.Data); err != nil {
-				p.fail("bad_upstream_event", "upstream sent a malformed event", "bad_event")
-				return
+			if err := p.flush(ev.Raw); err != nil {
+				p.finish("client_gone")
+				return true
 			}
+			p.pendEvents++
+			p.pendBytes += float64(len(ev.Raw))
+			p.primeOK = true
+			p.finish("ok")
+			return true
+		}
+		if _, err := p.sc.Scan(ev.Data); err != nil {
+			p.fail("bad_upstream_event", "upstream sent a malformed event", "bad_event")
+			return true
+		}
+		if p.insp != nil {
+			if v := p.insp.Event(ev.Data, p.sc.Locs, p.emitter(ev)); v.Blocked {
+				return p.blockStream(v, ev)
+			}
+		} else {
 			if err := p.a.swalker.Event(ev.Data, p.sc.Locs); err != nil {
 				p.fail("blocked", "stream blocked by policy", "blocked")
-				return
+				return true
 			}
-		}
-		// Forward the exact bytes received (comments and keep-alives included).
-		if err := p.write(ev.Raw); err != nil {
-			p.finish("client_slow_or_gone")
-			return // the deferred cancel() stops the upstream: no more tokens are paid for
-		}
-		p.pendRecv[p.nPend] = recvd
-		p.nPend++
-		p.pendEvents++
-		p.pendBytes += float64(len(ev.Raw))
-		if p.nPend == len(p.pendRecv) || !p.dec.HasEvent() {
-			if err := p.commit(); err != nil {
+			if err := p.write(ev.Raw); err != nil { // inspection disabled: forward exactly what was received
 				p.finish("client_slow_or_gone")
-				return
+				return true
 			}
+			p.dirty = true
 		}
-		if p.pendEvents >= 64 {
-			p.flushCounters()
+	} else if err := p.write(ev.Raw); err != nil { // comments and keep-alives are forwarded as they came
+		p.finish("client_slow_or_gone")
+		return true
+	} else {
+		p.dirty = true
+	}
+	if p.broken {
+		p.finish("client_slow_or_gone")
+		return true
+	}
+	p.pendRecv[p.nPend] = recvd
+	p.nPend++
+	p.pendEvents++
+	p.pendBytes += float64(len(ev.Raw))
+	if p.nPend == len(p.pendRecv) || !p.dec.HasEvent() {
+		if err := p.commit(); err != nil {
+			p.finish("client_slow_or_gone")
+			return true
 		}
 	}
+	if p.pendEvents >= 64 {
+		p.flushCounters()
+	}
+	return false
+}
+
+// emitter returns the Emit callback for events derived from ev. Unchanged events
+// are forwarded as the exact bytes received; rewritten and synthesized events are
+// framed afresh (keeping the event: and id: fields of the original).
+func (p *pump) emitter(ev sse.Event) inspect.Emit {
+	return func(k inspect.EmitKind, data []byte) {
+		if p.broken {
+			return
+		}
+		var err error
+		switch k {
+		case inspect.Verbatim:
+			err = p.write(ev.Raw)
+		case inspect.Rewritten:
+			p.obuf = frameEvent(p.obuf[:0], ev.Type, ev.ID, data)
+			err = p.write(p.obuf)
+		default:
+			p.obuf = frameEvent(p.obuf[:0], nil, nil, data)
+			err = p.write(p.obuf)
+		}
+		if err != nil {
+			p.broken = true
+			return
+		}
+		p.dirty = true
+	}
+}
+
+func frameEvent(dst, typ, id, data []byte) []byte {
+	if len(typ) > 0 {
+		dst = append(append(append(dst, "event: "...), typ...), '\n')
+	}
+	if len(id) > 0 {
+		dst = append(append(append(dst, "id: "...), id...), '\n')
+	}
+	return append(append(append(dst, "data: "...), data...), "\n\n"...)
+}
+
+// release flushes whatever the inspector still holds (end of stream, upstream
+// failure, timeout): held text is evaluated as final and sent, never dropped
+// silently, before the failure is reported.
+func (p *pump) release() {
+	if p.insp == nil || p.broken {
+		return
+	}
+	if v := p.insp.Finish(p.emitter(sse.Event{})); v.Blocked {
+		p.blockStream(v, sse.Event{})
+		return
+	}
+	_ = p.commit()
+}
+
+// blockStream is the mid-stream block protocol (ADR-26): the status is already
+// 200, so stop reading the upstream (the caller returns and the deferred cancel
+// ends the generation), close every open choice with finish_reason
+// content_filter, send an error event and [DONE]. Held bytes are discarded.
+func (p *pump) blockStream(v inspect.Verdict, _ sse.Event) bool {
+	if in := p.a.s.insp; in != nil {
+		in.blocks.WithLabelValues("stream", v.Reason.String()).Inc()
+	}
+	p.finish("blocked")
+	if p.insp != nil {
+		p.insp.AbortEvents(p.emitter(sse.Event{}))
+	}
+	e := struct {
+		Error struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+			Code    string `json:"code"`
+			Reason  string `json:"reason"`
+			Class   string `json:"class,omitempty"`
+			RuleID  string `json:"rule_id,omitempty"`
+			Tool    string `json:"tool,omitempty"`
+		} `json:"error"`
+	}{}
+	e.Error.Message, e.Error.Type, e.Error.Code, e.Error.Reason = "stream stopped by policy", "policy_violation", "tripwire_blocked", v.Reason.String()
+	if v.Class != detect.ClassNone {
+		e.Error.Class = v.Class.String()
+	}
+	if p.rec != nil {
+		e.Error.RuleID = p.rec.blockRule
+	}
+	e.Error.Tool = v.Tool
+	b, _ := json.Marshal(e)
+	out := sse.AppendEvent(p.obuf[:0], "", b)
+	out = sse.AppendEvent(out, "", doneMarker)
+	p.obuf = out
+	if p.write(out) == nil {
+		_ = p.commit()
+	}
+	return true
+}
+
+// arm (re)sets the max-hold timer from the inspector's oldest held byte. Caller holds p.mu.
+func (p *pump) arm() {
+	if p.insp == nil {
+		return
+	}
+	since, ok := p.insp.HeldSince()
+	if !ok {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		return
+	}
+	d := time.Until(since.Add(p.a.s.insp.maxHold))
+	if d < time.Millisecond {
+		d = time.Millisecond
+	}
+	if p.timer == nil {
+		p.timer = time.AfterFunc(d, p.expire)
+		return
+	}
+	p.timer.Reset(d)
+}
+
+// expire is the max-hold timer: a candidate held longer than max_hold is
+// resolved as-is and its text released, so a stalled upstream cannot pin held
+// bytes (and the client's wait) forever.
+func (p *pump) expire() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done || p.broken || p.insp == nil {
+		return
+	}
+	if v := p.insp.Expire(p.emitter(sse.Event{})); v.Blocked {
+		p.blockStream(v, sse.Event{})
+		return
+	}
+	if p.dirty {
+		if err := p.commit(); err != nil {
+			p.broken = true
+		}
+	}
+	p.arm()
 }
 
 var doneMarker = []byte("[DONE]")

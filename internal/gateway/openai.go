@@ -17,9 +17,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vivekjami/tripwire/internal/auth"
+	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/obs"
 	"github.com/vivekjami/tripwire/internal/openai"
+	"github.com/vivekjami/tripwire/internal/policy"
 	"github.com/vivekjami/tripwire/internal/upstream"
 )
 
@@ -198,9 +200,37 @@ func (a *chatAPI) chat(w http.ResponseWriter, r *http.Request) {
 		modelNotFound(w)
 		return
 	}
-	if err := openai.WalkRequest(req, a.walker); err != nil { // Phase 1: never errors
+	if err := openai.WalkRequest(req, a.walker); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request_error", "blocked", "request blocked by policy")
 		return
+	}
+	// Inspect and rewrite the request BEFORE anything is forwarded: a block or a
+	// redaction has to precede egress (ADR-05).
+	if in := a.s.insp; in.on {
+		var rec decisionLog
+		snap := in.pol.Load()
+		dest := policy.Destination{Kind: "model", Name: up.Name, Tier: tierOf(up.Tier)}
+		dr, err := in.inspectDoc(req.Doc, snap, ag, policy.ToModel, dest, &rec)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body is not acceptable JSON")
+			return
+		}
+		if st != nil {
+			st.nDetect += uint16(min(dr.res.Stats.Detections, 65535))
+			st.nActions += uint16(min(dr.res.Stats.Redactions+dr.res.Stats.Blocks, 65535))
+		}
+		if v := dr.res.Verdict; v.Blocked {
+			in.blocks.WithLabelValues("request", v.Reason.String()).Inc()
+			status := http.StatusForbidden
+			if v.Reason == inspect.ReasonTooManyMatches {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeBlocked(w, r, status, "tripwire_blocked", v, rec.blockRule)
+			return
+		}
+		if dr.changed {
+			req.Doc = dr.body
+		}
 	}
 	if st != nil {
 		st.stream = req.Stream
@@ -230,12 +260,12 @@ func (a *chatAPI) forwardJSON(w http.ResponseWriter, r *http.Request, up *upstre
 	}
 	defer resp.Body.Close()
 	stateFrom(r.Context()).markUpstream() // headers received
-	a.relayBounded(w, ctx, up, resp, start)
+	a.relayBounded(w, r, ctx, up, resp, start)
 }
 
 // relayBounded forwards a bounded, validated, non-stream upstream response (also
 // used for error bodies of streaming calls).
-func (a *chatAPI) relayBounded(w http.ResponseWriter, ctx context.Context, up *upstream.Client, resp *http.Response, start time.Time) {
+func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx context.Context, up *upstream.Client, resp *http.Response, start time.Time) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, a.s.cfg.Limits.ResponseBytes+1))
 	a.upDur.WithLabelValues(up.Name).Observe(time.Since(start).Seconds())
 	a.upReqs.WithLabelValues(up.Name, classOf(resp.StatusCode)).Inc()
@@ -271,6 +301,30 @@ func (a *chatAPI) relayBounded(w http.ResponseWriter, ctx context.Context, up *u
 		return
 	}
 	stateFrom(ctx).markUpstream()
+	if in := a.s.insp; in.on && resp.StatusCode/100 == 2 {
+		ag := AgentFrom(r.Context())
+		var rec decisionLog
+		snap := in.pol.Load()
+		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
+		dr, err := in.inspectDoc(raw, snap, ag, policy.FromModel, dest, &rec)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "server_error", "bad_upstream_response", "upstream returned a malformed response")
+			return
+		}
+		if st := stateFrom(ctx); st != nil {
+			st.nDetect += uint16(min(dr.res.Stats.Detections, 65535))
+			st.nActions += uint16(min(dr.res.Stats.Redactions+dr.res.Stats.Blocks, 65535))
+		}
+		if v := dr.res.Verdict; v.Blocked {
+			in.blocks.WithLabelValues("response", v.Reason.String()).Inc()
+			writeBlocked(w, r, http.StatusForbidden, "tripwire_blocked_response", v, rec.blockRule)
+			return
+		}
+		raw = dr.body
+		if dr.res.Clean {
+			in.prime(raw, ag.Tenant, snap.Version) // the client will resend this text next turn
+		}
+	}
 	setServerTiming(w, stateFrom(ctx))
 	writeJSONBytes(w, resp.StatusCode, raw, resp.Header.Get("Retry-After"))
 }

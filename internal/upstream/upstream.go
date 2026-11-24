@@ -26,6 +26,7 @@ import (
 // Client talks to one configured upstream.
 type Client struct {
 	Name    string
+	Tier    string // trust tier of the destination: internal | external | third_party
 	base    *url.URL
 	rt      *http.Transport
 	cred    atomic.Pointer[string]
@@ -68,7 +69,11 @@ func New(name string, c config.Upstream, version string) (*Client, error) {
 	if t == 0 {
 		t = 60 * time.Second
 	}
-	cl := &Client{Name: name, base: u, rt: tr, credF: c.CredentialFile, timeout: t, retries: c.Retries, ua: "tripwire-gateway/" + version}
+	tier := c.Tier
+	if tier == "" {
+		tier = "external" // an unconfigured destination is treated as untrusted
+	}
+	cl := &Client{Name: name, Tier: tier, base: u, rt: tr, credF: c.CredentialFile, timeout: t, retries: c.Retries, ua: "tripwire-gateway/" + version}
 	if err := cl.Refresh(); err != nil {
 		return nil, err
 	}

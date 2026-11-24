@@ -3,6 +3,7 @@ package jsonscan
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -420,6 +421,41 @@ func TestLocatorReportsFinishReason(t *testing.T) {
 	for _, doc := range []string{`{"choices":[{"delta":{},"finish_reason":null}]}`, `{"choices":[{"delta":{}}]}`} {
 		if _, err := s.Scan([]byte(doc)); err != nil || len(s.Locs) != 0 {
 			t.Fatalf("%s: a null/absent finish_reason is not a finish: %+v", doc, s.Locs)
+		}
+	}
+}
+
+func TestScanAllReportsEveryStringValueButNoKeys(t *testing.T) {
+	doc := []byte(`{"model":"m","messages":[{"role":"user","content":"hi \"there\""},{"role":"assistant","tool_calls":[{"function":{"name":"f","arguments":"{\"a\":1}"}}]}],"metadata":{"k":"v","n":[1,"x",{"deep":"y"}]},"temperature":0.5,"stream":true}`)
+	s := newStreamScanner()
+	if _, err := s.ScanAll(doc); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	args := 0
+	for _, l := range s.Locs {
+		if l.Kind == LocAny {
+			v, _ := StringValue(doc, Span{int(l.Start), int(l.End), String})
+			got = append(got, v)
+			if l.Tool == 1 {
+				args++
+			}
+		}
+	}
+	want := []string{"m", "user", `hi "there"`, "assistant", "f", `{"a":1}`, "v", "x", "y"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if args != 1 {
+		t.Fatalf("arguments flag on %d strings", args)
+	}
+	// ScanAll must not leak its mode into the next Scan
+	if _, err := s.Scan(doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range s.Locs {
+		if l.Kind == LocAny {
+			t.Fatal("Scan reported LocAny")
 		}
 	}
 }

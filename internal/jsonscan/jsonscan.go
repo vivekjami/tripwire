@@ -96,6 +96,16 @@ func (s *Scanner) Init(lim Limits) {
 // and arguments) in Locs.
 func (s *Scanner) Scan(doc []byte) (Span, error) { return s.scan(doc, true) }
 
+// ScanAll is Scan plus a LocAny location for EVERY string value in the document
+// (object keys excluded), in document order. Request inspection uses it: a
+// provider that adds a field must never create a place where text escapes
+// inspection ("unknown fields: every string value is scanned", ARCHITECTURE §4.1).
+func (s *Scanner) ScanAll(doc []byte) (Span, error) {
+	s.p.all = true
+	defer func() { s.p.all = false }()
+	return s.scan(doc, true)
+}
+
 func (s *Scanner) scan(doc []byte, locate bool) (Span, error) {
 	lim := s.p.lim
 	if lim.MaxBytes > 0 && len(doc) > lim.MaxBytes {
@@ -126,6 +136,7 @@ type parser struct {
 	arena    []byte // decoded keys that contained escapes
 
 	locate bool
+	all    bool // ScanAll: also report every string value as LocAny
 	locs   []Loc
 	choice int32
 	tool   int32
@@ -185,6 +196,7 @@ const (
 	LocToolName
 	LocToolArgs
 	LocFinish // choices[i].finish_reason when it is a string (the choice is complete)
+	LocAny    // ScanAll: any string VALUE in the document (Tool=1 when its key is "arguments")
 )
 
 // Loc locates one text-bearing JSON string (quotes included).
@@ -289,6 +301,13 @@ func (p *parser) value(depth int, parent ctx, key []byte, idx int) (Span, error)
 		}
 		if p.locate {
 			p.emitString(parent, key, start)
+			if p.all {
+				t := int32(0)
+				if string(key) == "arguments" {
+					t = 1
+				}
+				p.locs = append(p.locs, Loc{Kind: LocAny, Tool: t, Start: int32(start), End: int32(p.i)})
+			}
 		}
 		return Span{start, p.i, String}, nil
 	case c == '-' || c >= '0' && c <= '9':

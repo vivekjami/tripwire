@@ -1,4 +1,4 @@
-# Metric names (frozen at the end of Phase 1)
+# Metric names (frozen at the end of Phase 1; Phase 2 additions are appended)
 
 Dashboards, alerts and the benchmark tooling depend on these. Renaming or relabelling one is an ADR-gated change
 (IMPLEMENTATION_PLAN §3). Every labelled family is created with all of its label values at startup, so a series
@@ -31,5 +31,10 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_lineage_failed_total | counter | | events lost after sink retries |
 | tw_lineage_queue_depth | gauge | | events waiting in the ring |
 | tw_lineage_batch_rows | histogram | | rows per sink batch |
+| tw_detections_total | counter | class, action (allow, redact, block) | detections and the action policy applied; `class` is a taxonomy name (bounded, ≤ 27) |
+| tw_policy_would_have_total | counter | class | spans a monitor or shadow rule would have handled differently |
+| tw_inspection_blocks_total | counter | stage (request, response, stream), reason (policy, tool_not_allowed, too_many_matches, bad_event) | requests or streams stopped by inspection |
+| tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |
+| tw_policy_reload_total | counter | result (ok, error) | policy load attempts (a failed one keeps the last good policy) |
 
 Process and Go runtime metrics come from the standard Prometheus collectors and are not part of this contract.

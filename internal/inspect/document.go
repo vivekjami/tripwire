@@ -1,0 +1,199 @@
+package inspect
+
+import (
+	"bytes"
+
+	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/jsonscan"
+)
+
+// Text kinds for the cache key and rendering.
+const (
+	DocText uint8 = 1 // any string value
+	DocArgs uint8 = 2 // a tool-call "arguments" string (JSON inside a string)
+)
+
+const minDetectable = 5
+
+// DocParams configures one document inspection.
+type DocParams struct {
+	Tenant     string
+	Ver        uint32 // detector bundle version (part of the cache key)
+	Cache      *Cache // nil disables caching
+	Decider    detect.Decider
+	MaxMatches int
+}
+
+// DocResult is the outcome of inspecting a whole document.
+type DocResult struct {
+	Edits        []jsonscan.Edit
+	Verdict      Verdict
+	Stats        Stats
+	Scanned      int // strings that were scanned (cache misses)
+	ScannedBytes int // bytes of decoded text that were actually scanned (cache misses): the cost measure
+	Hits         int // strings answered from the cache
+	// Clean is true when no detection of any kind was found anywhere: the only
+	// case in which a response may prime the cache for the next turn.
+	Clean bool
+}
+
+// Doc inspects whole JSON documents (request bodies, non-stream responses). It
+// holds scratch buffers; use one per goroutine (pool them).
+type Doc struct {
+	det   detect.Detector
+	dbuf  []byte
+	offs  []int32
+	edits []jsonscan.Edit
+	arena []byte
+	rr    [][2]int
+	dets  []detect.Detection
+}
+
+// Inspect examines every LocAny location of a ScanAll result. The document must
+// outlive the returned edits (they point into scratch memory valid until the next call).
+func (d *Doc) Inspect(doc []byte, locs []jsonscan.Loc, p DocParams) DocResult {
+	var res DocResult
+	res.Clean = true
+	d.edits, d.arena, d.rr = d.edits[:0], d.arena[:0], d.rr[:0]
+	for _, l := range locs {
+		// A detection needs at least 5 characters of text (the shortest, "cvv 123", has 7 with its keyword).
+		if l.Kind != jsonscan.LocAny || l.End-l.Start < 2+minDetectable {
+			continue
+		}
+		raw := doc[l.Start+1 : l.End-1]
+		escaped := bytes.IndexByte(raw, '\\') >= 0
+		text := raw
+		if escaped {
+			var err error
+			d.dbuf, err = decodeFull(d.dbuf[:0], raw)
+			if err != nil {
+				res.Verdict = Verdict{Blocked: true, Reason: ReasonBadEvent}
+				return res
+			}
+			text = d.dbuf
+		}
+		kind := DocText
+		if l.Tool == 1 {
+			kind = DocArgs
+		}
+		dets, hit := d.lookup(p, kind, text, &res)
+		if len(dets) > 0 {
+			res.Clean = false
+		}
+		var offsReady bool
+		for _, x := range dets {
+			res.Stats.Detections++
+			if p.MaxMatches > 0 && res.Stats.Detections > p.MaxMatches {
+				res.Verdict = Verdict{Blocked: true, Reason: ReasonTooManyMatches}
+				return res
+			}
+			dec := p.Decider.Decide(x)
+			switch dec.Action {
+			case detect.Block:
+				res.Stats.Blocks++
+				res.Verdict = Verdict{Blocked: true, Reason: ReasonPolicy, Class: x.Class}
+				return res
+			case detect.Redact:
+				res.Stats.Redactions++
+				var repl []byte
+				if dec.Replacement != nil {
+					repl = dec.Replacement
+				} else {
+					off := len(d.arena)
+					d.arena = detect.RenderReplacement(d.arena, x.Class, dec.Style, text[x.Start:x.End])
+					repl = d.arena[off:]
+					if kind == DocArgs && !inJSONString(text[:x.Start]) {
+						q := append(append([]byte{'"'}, repl...), '"')
+						d.arena = append(d.arena[:off], q...)
+						repl = d.arena[off:]
+					}
+				}
+				rs, re := int(l.Start)+1+x.Start, int(l.Start)+1+x.End
+				if escaped {
+					if !offsReady {
+						var err error
+						d.dbuf, d.offs, err = jsonscan.DecodeMap(d.dbuf[:0], d.offs[:0], raw)
+						if err != nil {
+							res.Verdict = Verdict{Blocked: true, Reason: ReasonBadEvent}
+							return res
+						}
+						if len(d.dbuf) != len(text) {
+							res.Verdict = Verdict{Blocked: true, Reason: ReasonBadEvent} // fail closed: the two decodings must agree
+							return res
+						}
+						text = d.dbuf
+						offsReady = true
+					}
+					a, b := jsonscan.RawRange(d.offs, x.Start, x.End)
+					rs, re = int(l.Start)+1+a, int(l.Start)+1+b
+				}
+				off := len(d.arena)
+				d.arena = jsonscan.AppendEscaped(d.arena, repl)
+				d.edits = append(d.edits, jsonscan.Edit{Start: rs, End: re})
+				d.rr = append(d.rr, [2]int{off, len(d.arena)})
+			}
+		}
+		_ = hit
+	}
+	for i := range d.edits { // arena is stable now: materialize the replacement slices
+		d.edits[i].Repl = d.arena[d.rr[i][0]:d.rr[i][1]]
+	}
+	res.Edits = d.edits
+	return res
+}
+
+// lookup returns the detections of text, via the cache when it applies.
+func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]detect.Detection, bool) {
+	var key Key
+	useCache := p.Cache != nil && len(text) >= MinCacheText
+	if useCache {
+		key = p.Cache.KeyFor(p.Tenant, p.Ver, kind, text)
+		if dets, ok := p.Cache.Get(key); ok {
+			res.Hits++
+			return dets, true
+		}
+	}
+	res.Scanned++
+	res.ScannedBytes += len(text)
+	d.dets = append(d.dets[:0], d.det.Detect(text)...)
+	if useCache {
+		p.Cache.Put(key, d.dets)
+	}
+	return d.dets, false
+}
+
+// Prime records that text (the assistant message exactly as the client will
+// resend it) has no detections, so the next turn's history scan is a cache hit.
+// Call it only for responses whose inspection was Clean.
+func Prime(c *Cache, tenant string, ver uint32, kind uint8, text []byte) {
+	if c == nil || len(text) < MinCacheText {
+		return
+	}
+	c.Put(c.KeyFor(tenant, ver, kind, text), nil)
+}
+
+// decodeFull decodes a complete JSON string body.
+func decodeFull(dst, raw []byte) ([]byte, error) {
+	var u jsonscan.Unescaper
+	dst, err := u.Feed(dst, raw)
+	if err != nil {
+		return dst, err
+	}
+	return u.Flush(dst)
+}
+
+// inJSONString reports whether, after text, a JSON parser would be inside a string.
+func inJSONString(text []byte) bool {
+	in, esc := false, false
+	for _, b := range text {
+		switch {
+		case in && esc:
+			esc = false
+		case in && b == '\\':
+			esc = true
+		case b == '"':
+			in = !in
+		}
+	}
+	return in
+}

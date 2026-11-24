@@ -29,12 +29,15 @@ type reqState struct {
 
 	bytesIn   uint32
 	eventsOut uint32
+	nDetect   uint16
+	nActions  uint16
 	// Stage attribution (ns). authn/scan come from the StageTimer; upstream is
 	// time spent waiting for the provider; addedStream sums, per streamed
 	// event, the time between "event fully received" and "flushed to client".
-	upstreamNS  int64
-	addedStream int64
-	holdMaxUS   uint32
+	upstreamNS   int64
+	addedStream  int64
+	holdMaxUS    uint32
+	heldBytesMax uint32
 }
 
 const reqStateKey ctxKey = 100
@@ -99,6 +102,7 @@ func (s *Server) emit(st *reqState, status int, bytesOut uint32, traceparent str
 	r.TS, r.EventID = st.start, s.ids.Next()
 	r.Surface, r.Method, r.Stream, r.Status = st.surface, st.method, st.stream, uint16(status)
 	r.BytesIn, r.BytesOut, r.EventsOut = st.bytesIn, bytesOut, st.eventsOut
+	r.NDetect, r.NActions = st.nDetect, st.nActions
 	r.TAuthnUS = st.timer.DurationUS(obs.StageAuthn)
 	r.TScanUS = st.timer.DurationUS(obs.StageScan)
 	r.TPolicyUS, r.TRewriteUS = st.timer.DurationUS(obs.StagePolicy), st.timer.DurationUS(obs.StageRewrite)

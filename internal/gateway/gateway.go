@@ -71,6 +71,7 @@ type Server struct {
 	cert *certReloader
 
 	inflight *auth.Gate
+	insp     *inspection
 	lin      *lineage.Pipeline
 	ids      *lineage.IDGen
 	ready    atomic.Bool
@@ -151,6 +152,9 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 	if err := s.startLineage(); err != nil {
 		return nil, err
 	}
+	if s.insp, err = s.newInspection(); err != nil {
+		return nil, err
+	}
 	if cfg.Listen.TLS.CertFile != "" {
 		s.cert, err = newCertReloader(cfg.Listen.TLS.CertFile, cfg.Listen.TLS.KeyFile, func(ok bool) {
 			res := "ok"
@@ -183,6 +187,9 @@ func (s *Server) Reload() error {
 				s.reg.Store(r)
 				s.m.regAgents.Set(float64(r.Len()))
 				s.m.regReload.WithLabelValues("ok").Inc()
+				if perr := s.insp.loadPolicy(); perr != nil { // a bad policy keeps the last good one
+					s.log.Error("policy reload failed; keeping the previous policy", "err", perr.Error())
+				}
 				if nc.Listen != s.cfg.Listen || nc.Limits != s.cfg.Limits || nc.Runtime != s.cfg.Runtime ||
 					!reflect.DeepEqual(nc.Upstreams, s.cfg.Upstreams) || !reflect.DeepEqual(nc.Routes, s.cfg.Routes) ||
 					!reflect.DeepEqual(nc.Lineage, s.cfg.Lineage) || nc.NodeID != s.cfg.NodeID {

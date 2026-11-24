@@ -17,6 +17,8 @@ type textStream struct {
 	frag  []byte // decoded fragment of the current event
 	out   []byte // releasable text for the current event
 	held  time.Time
+	acc   []byte // everything released for this stream (content only; for cache priming)
+	over  bool   // acc exceeded its cap
 	json  jsonState
 	quote bool // wrap redactions in quotes when they fall outside an inner JSON string (tool arguments)
 }
@@ -162,7 +164,37 @@ func (c *ChatInspector) feed(ts *textStream, raw []byte) (frag, out []byte, v Ve
 		return nil, nil, Verdict{Blocked: true, Reason: ReasonBadEvent}
 	}
 	ts.out, err = ts.st.Feed(ts.frag, ts.out[:0])
+	c.accumulate(ts, ts.out)
 	return ts.frag, ts.out, c.after(ts, err)
+}
+
+// maxAcc bounds the text remembered for cache priming.
+const maxAcc = 64 << 10
+
+func (c *ChatInspector) accumulate(ts *textStream, out []byte) {
+	if ts.kind != KindContent || ts.over || len(out) == 0 {
+		return
+	}
+	if len(ts.acc)+len(out) > maxAcc {
+		ts.over, ts.acc = true, nil
+		return
+	}
+	ts.acc = append(ts.acc, out...)
+}
+
+// FinalContent returns the text the client has been sent for a choice, valid for
+// cache priming only when the stream had no detections at all (the text is then
+// byte-for-byte what the model said, so scanning it again would find nothing).
+func (c *ChatInspector) FinalContent(choice int32) ([]byte, bool) {
+	if c.stats.Detections != 0 || c.blocked.Blocked {
+		return nil, false
+	}
+	for _, cs := range c.choices {
+		if cs.idx == choice {
+			return cs.content.acc, !cs.content.over
+		}
+	}
+	return nil, false
 }
 
 // after updates hold bookkeeping and converts a stream error into a verdict.
@@ -204,6 +236,7 @@ func (c *ChatInspector) flushStream(ts *textStream) (out []byte, v Verdict) {
 		o2 = o1
 	}
 	ts.out = o2
+	c.accumulate(ts, ts.out)
 	return ts.out, c.after(ts, err)
 }
 
@@ -471,6 +504,7 @@ func (c *ChatInspector) Expire(emit Emit) Verdict {
 			}
 			out, err := ts.st.ForceResolve(ts.out[:0])
 			ts.out = out
+			c.accumulate(ts, out)
 			if v := c.after(ts, err); v.Blocked {
 				return c.stop(v)
 			}
@@ -597,4 +631,23 @@ func isPureContentChunk(data []byte) bool {
 		return pure
 	})
 	return pure && n == 1
+}
+
+// AbortEvents emits, for every choice seen so far, a final chunk with
+// finish_reason "content_filter" (ADR-26): the first half of the mid-stream
+// block protocol. Held text is discarded, never released.
+func (c *ChatInspector) AbortEvents(emit Emit) {
+	for _, cs := range c.choices {
+		b := c.synth[:0]
+		if c.haveT {
+			b = append(b, c.tmpl...)
+		} else {
+			b = append(b, `{"object":"chat.completion.chunk"`...)
+		}
+		b = append(b, `,"choices":[{"index":`...)
+		b = strconv.AppendInt(b, int64(cs.idx), 10)
+		b = append(b, `,"delta":{},"finish_reason":"content_filter"}]}`...)
+		c.synth = b
+		emit(Synthesized, b)
+	}
 }
