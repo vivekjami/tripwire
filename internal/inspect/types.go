@@ -89,6 +89,11 @@ type Stats struct {
 	Redactions int
 	Blocks     int
 	HeldMax    int // largest number of bytes held back at once, over all text streams
+	Holds      int // text holds that ended (a candidate was held, then released, redacted or blocked)
+	// HoldMax is the longest time any text waited between being received and being released:
+	// 0 on prose by construction (nothing is held), up to one upstream inter-event gap or the
+	// max-hold timer on a candidate.
+	HoldMax time.Duration
 }
 
 // Config configures a ChatInspector.
@@ -103,6 +108,8 @@ type Config struct {
 	MaxMatches  int           // detections per stream before it is stopped (0 = unlimited)
 	MaxHold     time.Duration // held candidates older than this are resolved as-is
 	Now         func() time.Time
+	// OnHold, when set, is called with the duration of each text hold when it ends.
+	OnHold func(time.Duration)
 }
 
 // StreamInspector is what the gateway's stream loop needs from an inspector;

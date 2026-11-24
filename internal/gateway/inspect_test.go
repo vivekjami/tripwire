@@ -21,11 +21,16 @@ import (
 const panText = "4111 1111 1111 1111"
 
 func withPolicy(t *testing.T, yaml string) func(*config.Config) {
+	p := withPolicyFile(t, yaml)
+	return func(c *config.Config) { c.Policy.File = p }
+}
+
+func withPolicyFile(t *testing.T, yaml string) string {
 	p := filepath.Join(t.TempDir(), "policy.yaml")
 	if err := os.WriteFile(p, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return func(c *config.Config) { c.Policy.File = p }
+	return p
 }
 
 const redactPolicy = "version: 1\nrules:\n  - {id: r, match: {class: \"*\", min_confidence: 50}, action: redact}\n"

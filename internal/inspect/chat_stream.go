@@ -213,8 +213,16 @@ func (c *core) after(ts *textStream, err error) Verdict {
 		if ts.held.IsZero() {
 			ts.held = c.cfg.Now()
 		}
-	} else {
+	} else if !ts.held.IsZero() { // a hold just ended: measure how long text waited for a decision
+		d := c.cfg.Now().Sub(ts.held)
 		ts.held = time.Time{}
+		if d > c.stats.HoldMax {
+			c.stats.HoldMax = d
+		}
+		c.stats.Holds++
+		if c.cfg.OnHold != nil {
+			c.cfg.OnHold(d)
+		}
 	}
 	if err == detect.ErrBlocked {
 		c.blocked = Verdict{Blocked: true, Reason: ReasonPolicy, Class: c.lastDetect}

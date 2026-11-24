@@ -24,6 +24,7 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_stream_events_total | counter | | SSE events relayed |
 | tw_stream_bytes_total | counter | | SSE bytes relayed to clients |
 | tw_stream_event_added_seconds | histogram (native + classic) | | time the gateway held an event: fully received -> flushed |
+| tw_stream_hold_seconds | histogram (native + classic) | | how long a candidate's text was held back before release, redaction or block; one observation per ended hold, none for prose |
 | tw_stream_first_event_seconds | histogram (native + classic) | | request start -> first event flushed |
 | tw_lineage_events_total | counter | | lineage events accepted into the ring |
 | tw_lineage_dropped_total | counter | | events dropped because the ring was full |

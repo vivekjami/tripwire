@@ -41,6 +41,7 @@ type streamMetrics struct {
 	events  prometheus.Counter
 	bytes   prometheus.Counter
 	added   prometheus.Histogram
+	hold    prometheus.Histogram // how long TEXT waited for a decision (only observed when text was actually held)
 	ttfe    prometheus.Histogram
 	decPool sync.Pool
 	scPool  sync.Pool
@@ -55,6 +56,9 @@ func newStreamMetrics(a *chatAPI) *streamMetrics {
 		added: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "tw_stream_event_added_seconds",
 			Help:                        "Time the gateway held an event: from fully received to flushed to the client.",
 			NativeHistogramBucketFactor: 1.1, NativeHistogramMaxBucketNumber: 100, Buckets: prometheus.ExponentialBuckets(0.00001, 2, 18)}),
+		hold: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "tw_stream_hold_seconds",
+			Help:                        "Time a candidate's text was held back before release, redaction or block; observed per ended hold (prose is never held, so it adds no observations).",
+			NativeHistogramBucketFactor: 1.1, NativeHistogramMaxBucketNumber: 100, Buckets: prometheus.ExponentialBuckets(0.0001, 2, 16)}),
 		ttfe: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "tw_stream_first_event_seconds",
 			Help:                        "Request start to first event flushed to the client.",
 			NativeHistogramBucketFactor: 1.1, NativeHistogramMaxBucketNumber: 100, Buckets: prometheus.ExponentialBuckets(0.0005, 2, 16)}),
@@ -68,7 +72,7 @@ func newStreamMetrics(a *chatAPI) *streamMetrics {
 	lim.AllowLoneSurrogates = true // a pair may be split across events; the Unescaper rejoins it
 	lim.MaxBytes = a.s.cfg.Limits.EventBytes
 	m.scPool.New = func() any { var s jsonscan.Scanner; s.Init(lim); return &s }
-	a.s.opt.Metrics.MustRegister(m.active, m.total, m.events, m.bytes, m.added, m.ttfe)
+	a.s.opt.Metrics.MustRegister(m.active, m.total, m.events, m.bytes, m.added, m.hold, m.ttfe)
 	return m
 }
 
@@ -151,7 +155,8 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
 		declared := declaredTools(req.Doc)
 		icfg := inspect.Config{
-			Mode: in.mode, MaxMatches: in.maxMatches, MaxHold: in.maxHold,
+			OnHold: func(d time.Duration) { p.m.hold.Observe(d.Seconds()) },
+			Mode:   in.mode, MaxMatches: in.maxMatches, MaxHold: in.maxHold,
 			NewDecider: func(inspect.Kind) detect.Decider { return in.decider(snap, ag, policy.FromModel, dest, p.rec) },
 			ToolAllowed: func(name string) bool {
 				if !ag.ToolAllowed(name) {
@@ -176,6 +181,9 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 			rs.nActions = uint16(min(stt.Redactions+stt.Blocks, 65535))
 			if us := uint32(stt.HeldMax); us > rs.heldBytesMax {
 				rs.heldBytesMax = us
+			}
+			if us := uint32(stt.HoldMax.Microseconds()); us > rs.holdMaxUS { // longest time any text waited (AMD-021 resolved)
+				rs.holdMaxUS = us
 			}
 		}
 		if ci, ok := p.insp.(*inspect.ChatInspector); ok && p.primeOK { // a clean, completed stream: the client will resend this text next turn
@@ -305,9 +313,6 @@ func (p *pump) commit() error {
 		if p.rs != nil {
 			p.rs.eventsOut++
 			p.rs.addedStream += held.Nanoseconds()
-			if us := uint32(held.Microseconds()); us > p.rs.holdMaxUS {
-				p.rs.holdMaxUS = us
-			}
 		}
 	}
 	if p.nPend > 0 && p.first {
