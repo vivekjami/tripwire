@@ -3,9 +3,15 @@ package gateway
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/mock"
 )
@@ -335,5 +341,149 @@ func TestMCPParamHeadersAreVerifiedAgainstThePinnedSchema(t *testing.T) {
 	}
 	if rec.hits.Load() != hits {
 		t.Error("a mismatching Mcp-Param request reached the server")
+	}
+}
+
+func TestMCPSessionsAreBoundToTheAgentThatWasIssuedThem(t *testing.T) {
+	var otherKey string
+	r, _ := mcpRig(t, mock.Config{MCPDefaultVersion: "2025-11-25"}, []string{"crm/*"}, func(c *config.Config) {
+		k, h, err := auth.GenerateKey("other", pepper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherKey = k
+		c.Auth.APIKeys = append(c.Auth.APIKeys, config.APIKey{Agent: "other", SHA256: h})
+		c.Agents = append(c.Agents, config.Agent{ID: "other", Tenant: "t", Models: []string{"*"}, MCPTools: []string{"crm/*"}})
+	})
+	leg := map[string]string{"MCP-Protocol-Version": "2025-11-25"}
+	init := mcpDo(t, r, "POST", "crm", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`, leg)
+	sid := init.hdr.Get("Mcp-Session-Id")
+	if sid == "" {
+		t.Fatalf("no session: %d %s", init.code, init.body)
+	}
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}`
+	h := mergeH(map[string]string{"Mcp-Session-Id": sid}, leg)
+	if got := mcpDo(t, r, "POST", "crm", call, h); got.code != 200 {
+		t.Fatalf("owner refused: %d %s", got.code, got.body)
+	}
+	// the other agent presents the first agent's session id
+	h2 := mergeH(map[string]string{"Mcp-Session-Id": sid, "Authorization": "Bearer " + otherKey}, leg)
+	got := mcpDo(t, r, "POST", "crm", call, h2)
+	if got.code != 404 {
+		t.Fatalf("a session issued to another agent was accepted: %d %s", got.code, got.body)
+	}
+}
+
+func TestMCPSessionTableIsBoundedAndExpires(t *testing.T) {
+	s := newMCPSessions(3, time.Minute)
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Second)
+		s.Add("crm", string(rune('a'+i)), "bot")
+	}
+	if s.Len() > 3 {
+		t.Fatalf("table holds %d sessions, cap 3", s.Len())
+	}
+	if !s.Owned("crm", "e", "bot") || s.Owned("crm", "a", "bot") {
+		t.Fatal("the newest session must survive and the oldest be evicted")
+	}
+	if s.Owned("crm", "e", "mallory") || s.Owned("other-server", "e", "bot") {
+		t.Fatal("ownership is per agent and per server")
+	}
+	now = now.Add(2 * time.Minute)
+	if s.Owned("crm", "e", "bot") {
+		t.Fatal("an idle session must expire")
+	}
+}
+
+func TestMCPParamHeadersFollowTheRedactedBodyAndAreInspected(t *testing.T) {
+	var gotHdr atomic.Value
+	var gotBody atomic.Value
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(b), `"tools/list"`) {
+			io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"query","inputSchema":{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"Region"},"free":{"type":"string"}}}}]}}`)
+			return
+		}
+		gotHdr.Store(r.Header.Get("Mcp-Param-Region"))
+		gotBody.Store(string(b))
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[],"isError":false}}`)
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	mcpDo(t, r, "POST", "crm", listBody, s2026("tools/list", ""))
+	// a card number in a mirrored argument: body and header must both leave redacted, and agree
+	call := callBody("query", `{"region":"`+panText+`"}`)
+	h := mergeH(s2026("tools/call", "query"), map[string]string{"Mcp-Param-Region": panText})
+	got := mcpDo(t, r, "POST", "crm", call, h)
+	if got.code != 200 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	hv, _ := gotHdr.Load().(string)
+	bv, _ := gotBody.Load().(string)
+	if strings.Contains(hv, "4111") || strings.Contains(bv, "4111") {
+		t.Fatalf("card number reached the server: header %q body %s", hv, bv)
+	}
+	if hv != "[REDACTED:PCI.PAN]" || !strings.Contains(bv, `"region":"[REDACTED:PCI.PAN]"`) {
+		t.Fatalf("header %q and body %s must agree on the redacted value", hv, bv)
+	}
+}
+
+func TestMCPTraceparentTravelsInMetaForTheStatelessRevision(t *testing.T) {
+	r, rec := mcpRig(t, mock.Config{}, []string{"crm/*"}, nil)
+	const tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	got := mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), mergeH(s2026("tools/call", "echo"), map[string]string{"Traceparent": tp}))
+	if got.code != 200 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	_, _, seen := rec.snapshot()
+	if !strings.Contains(string(seen), `"traceparent":"`+tp+`"`) || !strings.Contains(string(seen), "io.modelcontextprotocol/protocolVersion") {
+		t.Fatalf("upstream body lacks the trace context or lost _meta: %s", seen)
+	}
+	if h, _, _ := rec.snapshot(); h.Get("Traceparent") != tp {
+		t.Fatalf("the header form must still be propagated to the transport: %q", h.Get("Traceparent"))
+	}
+	// a malformed traceparent is dropped, never forwarded or injected
+	mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), mergeH(s2026("tools/call", "echo"), map[string]string{"Traceparent": "garbage"}))
+	_, _, seen = rec.snapshot()
+	if strings.Contains(string(seen), "garbage") || strings.Contains(string(seen), `"traceparent"`) {
+		t.Fatalf("malformed trace context forwarded: %s", seen)
+	}
+}
+
+func TestMCPUpstreamUsesTheGatewaysOAuthTokenNotTheAgents(t *testing.T) {
+	tok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.PostForm.Get("grant_type") != "client_credentials" || r.PostForm.Get("resource") != "https://crm.example/mcp" {
+			w.WriteHeader(400)
+			return
+		}
+		io.WriteString(w, `{"access_token":"gw-token-123","token_type":"Bearer","expires_in":3600}`)
+	}))
+	defer tok.Close()
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, []byte("shh\n"), 0o600)
+	var seenAuth atomic.Value
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[],"isError":false}}`)
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", Timeout: u.Timeout,
+			OAuth: &config.OAuth{TokenURL: tok.URL, ClientID: "gw", ClientSecretFile: secret, Resource: "https://crm.example/mcp"}}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	if got := mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), s2026("tools/call", "echo")); got.code != 200 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	if a, _ := seenAuth.Load().(string); a != "Bearer gw-token-123" {
+		t.Fatalf("upstream saw Authorization %q: the brokered token, never the agent's, must be used", a)
 	}
 }

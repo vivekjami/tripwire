@@ -38,7 +38,7 @@ type mcpMetrics struct {
 
 var mcpRevisions = []string{mcp.RevStateless, mcp.RevLegacy}
 var mcpOutcomes = []string{"ok", "refused", "blocked", "upstream_error"}
-var mcpReasons = []string{"method_not_allowed", "origin", "accept", "content_type", "encoding", "protocol", "revision", "header_mismatch", "method", "scope", "pin_changed", "policy", "unknown_server", "bad_upstream_response", "upstream_auth"}
+var mcpReasons = []string{"method_not_allowed", "origin", "accept", "content_type", "encoding", "protocol", "revision", "header_mismatch", "method", "scope", "pin_changed", "policy", "unknown_server", "bad_upstream_response", "upstream_auth", "session"}
 
 func newMCPMetrics(reg prometheus.Registerer) *mcpMetrics {
 	m := &mcpMetrics{
@@ -62,14 +62,15 @@ func newMCPMetrics(reg prometheus.Registerer) *mcpMetrics {
 // mcpAPI serves POST /mcp/{server}: a policy-enforcing proxy for the Streamable HTTP
 // transport of the two supported MCP revisions.
 type mcpAPI struct {
-	s       *Server
-	servers map[string]*upstream.Client
-	origins map[string]bool
-	pins    *mcp.Pins
-	pinFile string
-	lim     jsonscan.Limits
-	m       *mcpMetrics
-	log     *slog.Logger
+	s        *Server
+	servers  map[string]*upstream.Client
+	origins  map[string]bool
+	pins     *mcp.Pins
+	sessions *mcpSessions
+	pinFile  string
+	lim      jsonscan.Limits
+	m        *mcpMetrics
+	log      *slog.Logger
 
 	declMu sync.RWMutex
 	decls  map[string]map[string]string // "server/tool" -> argument -> x-mcp-header suffix
@@ -99,6 +100,7 @@ func (s *Server) newMCPAPI() (*mcpAPI, error) {
 		}
 	}
 	a.pins = mcp.NewPins(saved)
+	a.sessions = newMCPSessions(s.cfg.MCP.MaxSessions, s.cfg.MCP.SessionTTL)
 	return a, nil
 }
 
@@ -122,8 +124,16 @@ func (a *mcpAPI) savePins() {
 }
 
 // refuse answers with a JSON-RPC error body and the given HTTP status.
-func (a *mcpAPI) refuse(w http.ResponseWriter, rev string, status int, id json.RawMessage, code int, msg, reason string) {
+func (a *mcpAPI) refuse(w http.ResponseWriter, r *http.Request, rev string, status int, id json.RawMessage, code int, msg, reason string) {
 	a.m.refusals.WithLabelValues(reason).Inc()
+	switch reason { // security-relevant refusals are audited: identifiers only, never payload text
+	case "header_mismatch", "scope", "pin_changed", "session", "origin", "method":
+		agent := ""
+		if ag := AgentFrom(r.Context()); ag != nil {
+			agent = ag.ID
+		}
+		a.log.Warn("mcp request refused", "reason", reason, "agent", agent, "server", r.PathValue("server"), "revision", rev, "request_id", RequestIDFrom(r.Context()), "detail", msg)
+	}
 	if rev == "" {
 		rev = mcp.RevLegacy
 	}
@@ -161,84 +171,91 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("server")
 	up := a.servers[name]
 	if up == nil {
-		a.refuse(w, "", http.StatusNotFound, nil, mcp.CodeInvalidRequest, "unknown MCP server", "unknown_server")
+		a.refuse(w, r, "", http.StatusNotFound, nil, mcp.CodeInvalidRequest, "unknown MCP server", "unknown_server")
 		return
 	}
 	if r.Method != http.MethodPost {
 		// 2026-07-28 has no GET stream; for 2025-11-25 resumption (GET + Last-Event-ID) the
 		// gateway is POST-only (docs/AMENDMENTS AMD-026): a client may not resume through it.
 		w.Header().Set("Allow", http.MethodPost)
-		a.refuse(w, "", http.StatusMethodNotAllowed, nil, mcp.CodeInvalidRequest, "POST only", "method_not_allowed")
+		a.refuse(w, r, "", http.StatusMethodNotAllowed, nil, mcp.CodeInvalidRequest, "POST only", "method_not_allowed")
 		return
 	}
 	if o := r.Header.Values("Origin"); len(o) > 0 && (len(o) != 1 || !a.origins[o[0]]) {
-		a.refuse(w, "", http.StatusForbidden, nil, mcp.CodeInvalidRequest, "Origin not allowed", "origin")
+		a.refuse(w, r, "", http.StatusForbidden, nil, mcp.CodeInvalidRequest, "Origin not allowed", "origin")
 		return
 	}
 	rev, pe := mcp.Revision(r.Header)
 	if pe != nil {
-		a.refuse(w, "", pe.HTTP, nil, pe.Code, pe.Msg, "revision")
+		a.refuse(w, r, "", pe.HTTP, nil, pe.Code, pe.Msg, "revision")
 		return
 	}
 	if !acceptsBoth(r.Header) {
-		a.refuse(w, rev, http.StatusNotAcceptable, nil, mcp.CodeInvalidRequest, "Accept must list application/json and text/event-stream", "accept")
+		a.refuse(w, r, rev, http.StatusNotAcceptable, nil, mcp.CodeInvalidRequest, "Accept must list application/json and text/event-stream", "accept")
 		return
 	}
 	if !jsonContentType(r.Header) {
-		a.refuse(w, rev, http.StatusUnsupportedMediaType, nil, mcp.CodeInvalidRequest, "Content-Type must be application/json", "content_type")
+		a.refuse(w, r, rev, http.StatusUnsupportedMediaType, nil, mcp.CodeInvalidRequest, "Content-Type must be application/json", "content_type")
 		return
 	}
 	if enc := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); enc != "" && enc != "identity" {
-		a.refuse(w, rev, http.StatusUnsupportedMediaType, nil, mcp.CodeInvalidRequest, "Content-Encoding not supported", "encoding")
+		a.refuse(w, r, rev, http.StatusUnsupportedMediaType, nil, mcp.CodeInvalidRequest, "Content-Encoding not supported", "encoding")
 		return
 	}
 	body, err := io.ReadAll(r.Body) // already capped by limitMW
 	if err != nil {
-		a.refuse(w, rev, http.StatusRequestEntityTooLarge, nil, mcp.CodeInvalidRequest, "request body too large or unreadable", "protocol")
+		a.refuse(w, r, rev, http.StatusRequestEntityTooLarge, nil, mcp.CodeInvalidRequest, "request body too large or unreadable", "protocol")
 		return
 	}
 	if st != nil {
 		st.bytesIn = uint32(len(body))
 	}
 	if _, err := jsonscan.Validate(body, a.lim); err != nil {
-		a.refuse(w, rev, http.StatusBadRequest, nil, mcp.CodeParse, "invalid JSON", "protocol")
+		a.refuse(w, r, rev, http.StatusBadRequest, nil, mcp.CodeParse, "invalid JSON", "protocol")
 		return
 	}
 	msg, pe := mcp.ParseMessage(body)
 	if pe != nil {
-		a.refuse(w, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "protocol")
+		a.refuse(w, r, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "protocol")
 		return
 	}
 	if !mcp.MethodAllowed(rev, msg) {
-		a.refuse(w, rev, http.StatusNotFound, msg.ID, mcp.CodeMethodNotFound, "method not found", "method")
+		a.refuse(w, r, rev, http.StatusNotFound, msg.ID, mcp.CodeMethodNotFound, "method not found", "method")
 		return
 	}
 	if rev == mcp.RevStateless {
 		if msg.Kind == mcp.KindResponse {
-			a.refuse(w, rev, http.StatusBadRequest, msg.ID, mcp.CodeInvalidRequest, "client responses do not exist in this revision", "protocol")
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeInvalidRequest, "client responses do not exist in this revision", "protocol")
 			return
 		}
 		if pe := mcp.VerifyStateless(r.Header, msg); pe != nil {
-			a.refuse(w, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "header_mismatch")
+			a.refuse(w, r, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "header_mismatch")
 			return
 		}
 	}
 	sid := ""
 	if rev == mcp.RevLegacy {
 		if vs := r.Header.Values("Mcp-Session-Id"); len(vs) > 1 || (len(vs) == 1 && !mcp.ValidSessionID(vs[0])) {
-			a.refuse(w, rev, http.StatusBadRequest, msg.ID, mcp.CodeInvalidRequest, "invalid Mcp-Session-Id", "protocol")
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeInvalidRequest, "invalid Mcp-Session-Id", "protocol")
 			return
 		} else if len(vs) == 1 {
 			sid = vs[0]
 		}
 	}
+	if rev == mcp.RevLegacy && sid != "" && msg.Method != "initialize" && !a.sessions.Owned(name, sid, ag.ID) {
+		// Unknown, expired, or issued to another agent: indistinguishable (404 tells the client to re-initialize).
+		a.refuse(w, r, rev, http.StatusNotFound, msg.ID, mcp.CodeInvalidRequest, "unknown or expired session", "session")
+		return
+	}
 	// Scope: what the agent may reach. Default deny.
 	if reason, ok := a.authorize(ag, name, msg); !ok {
-		a.refuse(w, rev, http.StatusForbidden, msg.ID, mcp.CodeBlocked, "not permitted for this agent", reason)
+		a.refuse(w, r, rev, http.StatusForbidden, msg.ID, mcp.CodeBlocked, "not permitted for this agent", reason)
 		return
 	}
 	// Tool-parameter headers are verified against the pinned schema when it is known.
 	extra := http.Header{}
+	var decl map[string]string
+	known := false
 	if rev == mcp.RevStateless {
 		extra.Set("MCP-Protocol-Version", rev)
 		extra.Set("Mcp-Method", msg.Method)
@@ -252,9 +269,9 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if msg.Method == "tools/call" {
 			if tn, _ := msg.Param("name"); tn != "" {
-				if decl, known := a.paramDecl(name, tn); known {
+				if decl, known = a.paramDecl(name, tn); known {
 					if pe := mcp.VerifyParams(r.Header, decl, msg.Arguments(), msg.ID); pe != nil {
-						a.refuse(w, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "header_mismatch")
+						a.refuse(w, r, rev, pe.HTTP, pe.ID, pe.Code, pe.Msg, "header_mismatch")
 						return
 					}
 				}
@@ -274,7 +291,7 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
 		dr, err := in.inspectDoc(body, snap, ag, policy.ToTool, dest, &rec)
 		if err != nil {
-			a.refuse(w, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
 			return
 		}
 		if st != nil {
@@ -302,10 +319,84 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fwd = dr.body
 		}
 	}
+	if rev == mcp.RevStateless {
+		if ok := a.syncParamHeaders(w, r, ag, up, name, rev, msg, body, fwd, extra, decl, known); !ok {
+			return
+		}
+		fwd = injectTraceparent(fwd, r.Header.Get("Traceparent"))
+	}
 	if st != nil {
 		st.timer.Mark(obs.StageScan)
 	}
 	a.forward(w, r, ag, up, name, rev, msg, fwd, extra)
+}
+
+// syncParamHeaders keeps the mirrored Mcp-Param-* headers consistent with the body the server
+// will receive and subjects them to the same inspection (a header is an exfiltration channel:
+// direction to_tool_header). When the body was redacted, a verified header is regenerated from
+// the redacted argument; every header value is then inspected on its own. It reports false
+// after having answered the request.
+func (a *mcpAPI) syncParamHeaders(w http.ResponseWriter, r *http.Request, ag *auth.Agent, up *upstream.Client, server, rev string,
+	msg *mcp.Message, body, fwd []byte, extra http.Header, decl map[string]string, known bool) bool {
+	ph := paramHeaders(extra)
+	if len(ph) == 0 {
+		return true
+	}
+	if known && !bytes.Equal(fwd, body) {
+		m2, pe := mcp.ParseMessage(fwd)
+		if pe != nil {
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
+			return false
+		}
+		args := m2.Arguments()
+		for arg, suffix := range decl {
+			h := http.CanonicalHeaderKey("Mcp-Param-" + suffix)
+			if _, present := ph[h]; !present {
+				continue
+			}
+			txt, ok := argText(args[arg])
+			if !ok {
+				a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeHeaderMismatch, "HeaderMismatch: "+h, "header_mismatch")
+				return false
+			}
+			extra.Set(h, encodeHeaderValue(txt))
+			ph[h] = extra.Get(h)
+		}
+	}
+	in := a.s.insp
+	if !in.on {
+		return true
+	}
+	snap := in.pol.Load()
+	dest := policy.Destination{Kind: "tool", Name: server, Tier: tierOf(up.Tier)}
+	for h, v := range ph {
+		dv, ok := mcp.DecodeHeaderValue(v)
+		if !ok {
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeHeaderMismatch, "HeaderMismatch: "+h, "header_mismatch")
+			return false
+		}
+		doc, _ := json.Marshal([]string{dv})
+		var rec decisionLog
+		dr, err := in.inspectDoc(doc, snap, ag, policy.ToToolHeader, dest, &rec)
+		if err != nil {
+			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid header value", "protocol")
+			return false
+		}
+		if v := dr.res.Verdict; v.Blocked {
+			in.blocks.WithLabelValues("request", v.Reason.String()).Inc()
+			a.blockedReq(w, rev, msg.ID, v, rec.blockRule)
+			return false
+		}
+		if dr.changed {
+			var out []string
+			if json.Unmarshal(dr.body, &out) != nil || len(out) != 1 {
+				a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid header value", "protocol")
+				return false
+			}
+			extra.Set(h, encodeHeaderValue(out[0]))
+		}
+	}
+	return true
 }
 
 func (a *mcpAPI) blockedReq(w http.ResponseWriter, rev string, id json.RawMessage, v inspect.Verdict, rule string) {
@@ -397,6 +488,11 @@ func (a *mcpAPI) forward(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 		a.m.requests.WithLabelValues(rev, "ok").Inc()
 		w.WriteHeader(http.StatusAccepted)
 		return
+	}
+	if rev == mcp.RevLegacy && msg.Method == "initialize" && resp.StatusCode == http.StatusOK {
+		if sid := resp.Header.Get("Mcp-Session-Id"); mcp.ValidSessionID(sid) {
+			a.sessions.Add(server, sid, ag.ID) // bound to the agent it was issued to
+		}
 	}
 	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	rc := &mcpReply{a: a, w: w, r: r, ag: ag, server: server, rev: rev, req: msg, status: resp.StatusCode, hdr: resp.Header}

@@ -34,6 +34,7 @@ type Client struct {
 	timeout time.Duration
 	retries int
 	ua      string
+	ts      *tokenSource // OAuth client-credentials (MCP servers); nil = static credential
 }
 
 // New builds a client from config. The credential file (if any) is read now and
@@ -73,7 +74,13 @@ func New(name string, c config.Upstream, version string) (*Client, error) {
 	if tier == "" {
 		tier = "external" // an unconfigured destination is treated as untrusted
 	}
-	cl := &Client{Name: name, Tier: tier, base: u, rt: tr, credF: c.CredentialFile, timeout: t, retries: c.Retries, ua: "tripwire-gateway/" + version}
+	var tsrc *tokenSource
+	if c.OAuth != nil {
+		if tsrc, err = newTokenSource(*c.OAuth); err != nil {
+			return nil, fmt.Errorf("upstream %s: %w", name, err)
+		}
+	}
+	cl := &Client{ts: tsrc, Name: name, Tier: tier, base: u, rt: tr, credF: c.CredentialFile, timeout: t, retries: c.Retries, ua: "tripwire-gateway/" + version}
 	if err := cl.Refresh(); err != nil {
 		return nil, err
 	}
@@ -131,6 +138,14 @@ func (c *Client) Do(ctx context.Context, r Request) (*http.Response, error) {
 	if r.Path == "" || r.Path[0] != '/' || strings.HasPrefix(r.Path, "//") || strings.ContainsAny(r.Path, "\r\n \\?#") {
 		return nil, fmt.Errorf("upstream: refusing path %q", r.Path)
 	}
+	var bearer string
+	if c.ts != nil {
+		tok, err := c.ts.Token(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNotSent, err) // nothing reached the server
+		}
+		bearer = tok
+	}
 	target := *c.base
 	if r.Path == "/" { // the base URL itself (an MCP server endpoint)
 		if target.Path == "" {
@@ -156,6 +171,9 @@ func (c *Client) Do(ctx context.Context, r Request) (*http.Response, error) {
 			return nil, err
 		}
 		c.headers(req, r)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
 		resp, err := c.rt.RoundTrip(req)
 		if err == nil {
 			return resp, nil

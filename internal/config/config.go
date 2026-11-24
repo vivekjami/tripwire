@@ -85,7 +85,18 @@ type Upstream struct {
 	Timeout        time.Duration `yaml:"timeout"`         // non-stream request deadline (default 60s)
 	H2C            bool          `yaml:"h2c"`             // speak cleartext HTTP/2 to an http:// upstream
 	Tier           string        `yaml:"tier"`            // trust tier of this destination: internal | external (default) | third_party
+	OAuth          *OAuth        `yaml:"oauth"`           // OAuth 2.0 client-credentials instead of a static credential_file (MCP servers)
 	Retries        int           `yaml:"retries"`         // retries (0-3) of requests that provably never reached the upstream; 0 = none
+}
+
+// OAuth configures the client-credentials grant the gateway uses to obtain its own access token
+// for an upstream. The token is bound to the server with the RFC 8707 resource indicator.
+type OAuth struct {
+	TokenURL         string `yaml:"token_url"`
+	ClientID         string `yaml:"client_id"`
+	ClientSecretFile string `yaml:"client_secret_file"`
+	Scope            string `yaml:"scope"`
+	Resource         string `yaml:"resource"` // RFC 8707 audience (the MCP server's canonical URI)
 }
 
 // MCP configures the MCP gateway surface (POST /mcp/{server}).
@@ -100,6 +111,9 @@ type MCP struct {
 	// PinFile persists tool-definition pins (JSON object "server/tool" -> sha256). Without it,
 	// pins live in memory and a restart re-trusts whatever the server then advertises.
 	PinFile string `yaml:"pin_file"`
+	// SessionTTL is the idle lifetime of a gateway-tracked Mcp-Session-Id (2025-11-25); MaxSessions caps the table.
+	SessionTTL  time.Duration `yaml:"session_ttl"`
+	MaxSessions int           `yaml:"max_sessions"`
 }
 
 // Policy locates the policy file. An empty file means the built-in default
@@ -225,6 +239,7 @@ func Defaults() Config {
 			BodyBytes: 8 << 20, ResponseBytes: 16 << 20, DecompressRatio: 20, EventBytes: 1 << 20, StreamBytes: 64 << 20, StreamDuration: 10 * time.Minute, StreamIdle: 120 * time.Second, WriteDeadline: 10 * time.Second, DrainTimeout: 30 * time.Second,
 			GlobalInflight: 60000,
 		},
+		MCP:     MCP{SessionTTL: time.Hour, MaxSessions: 100_000},
 		Inspect: Inspect{HostedMCP: "block", EventMode: "empty-delta", MaxHold: 250 * time.Millisecond, MaxMatches: 4096, CacheBytes: 64 << 20},
 		Lineage: Lineage{Sink: "null", RingSize: 1 << 16, BatchRows: 50000, FlushInterval: 750 * time.Millisecond, Writers: 2},
 	}
@@ -445,6 +460,12 @@ func (c *Config) validate(root *yaml.Node) Errors {
 			add("upstreams."+n+".h2c", "h2c requires an http:// URL (https negotiates h2 via ALPN)", "upstreams", n, "h2c")
 		}
 	}
+	if c.MCP.SessionTTL <= 0 {
+		add("mcp.session_ttl", "must be > 0", "mcp", "session_ttl")
+	}
+	if c.MCP.MaxSessions <= 0 {
+		add("mcp.max_sessions", "must be > 0", "mcp", "max_sessions")
+	}
 	mnames := make([]string, 0, len(c.MCP.Servers))
 	for n := range c.MCP.Servers {
 		mnames = append(mnames, n)
@@ -460,6 +481,14 @@ func (c *Config) validate(root *yaml.Node) Errors {
 		}
 		if u.Timeout < 0 {
 			add("mcp.servers."+n+".timeout", "must be >= 0", "mcp", "servers", n, "timeout")
+		}
+		if o := u.OAuth; o != nil {
+			if o.TokenURL == "" || o.ClientID == "" || o.ClientSecretFile == "" {
+				add("mcp.servers."+n+".oauth", "token_url, client_id and client_secret_file are required", "mcp", "servers", n, "oauth")
+			}
+			if u.CredentialFile != "" {
+				add("mcp.servers."+n+".oauth", "set either credential_file or oauth, not both", "mcp", "servers", n, "oauth")
+			}
 		}
 		if u.Tier != "" && u.Tier != "internal" && u.Tier != "external" && u.Tier != "third_party" {
 			add("mcp.servers."+n+".tier", "must be internal, external or third_party", "mcp", "servers", n, "tier")
