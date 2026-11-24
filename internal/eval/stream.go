@@ -74,6 +74,7 @@ type outcome struct {
 	id    string
 	chunk string
 	text  string
+	fulls []string // full-text copies carried by Responses events (.done, part.done, item.done, completed) that differ from the delta text
 	err   string
 }
 
@@ -162,11 +163,15 @@ feed:
 			continue
 		}
 		rep.Completed++
-		var res groundtruth.Result
+		check := groundtruth.Check
 		if c.Strict {
-			res = groundtruth.CheckStrict(g, o.text)
-		} else {
-			res = groundtruth.Check(g, o.text)
+			check = groundtruth.CheckStrict
+		}
+		res := check(g, o.text)
+		for _, f := range o.fulls { // every full-text copy is held to the same standard as the deltas
+			r2 := check(g, f)
+			res.Leaks = append(res.Leaks, r2.Leaks...)
+			res.Altered = res.Altered || r2.Altered
 		}
 		for _, sp := range g.Spans {
 			rep.Injected++
@@ -253,7 +258,7 @@ func runOne(ctx context.Context, c StreamConfig, i int) outcome {
 		c.Dump(id, raw)
 		rd = bytes.NewReader(raw)
 	}
-	text, complete, err := ClientText(rd, c.Protocol == "responses")
+	text, fulls, complete, err := ClientTexts(rd, c.Protocol == "responses")
 	if err != nil {
 		o.err = "bad_stream"
 		return o
@@ -262,7 +267,7 @@ func runOne(ctx context.Context, c StreamConfig, i int) outcome {
 		o.err = "incomplete"
 		return o
 	}
-	o.text = text
+	o.text, o.fulls = text, fulls
 	return o
 }
 
@@ -272,12 +277,20 @@ func runOne(ctx context.Context, c StreamConfig, i int) outcome {
 // reassembles exactly as a real client would. complete reports whether the stream
 // carried its protocol terminator without an error event.
 func ClientText(r io.Reader, responses bool) (text string, complete bool, err error) {
+	text, _, complete, err = ClientTexts(r, responses)
+	return
+}
+
+// ClientTexts is ClientText plus the full-text copies Responses events carry
+// (response.output_text.done, content_part.done, output_item.done, response.completed),
+// returned only when they differ from the text assembled from the deltas.
+func ClientTexts(r io.Reader, responses bool) (text string, fulls []string, complete bool, err error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var units []uint16
+	var copies []string // full-text copies in Responses events
 	for sc.Scan() {
-		line := sc.Text()
-		data, ok := strings.CutPrefix(line, "data:")
+		data, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
 			continue
 		}
@@ -287,9 +300,25 @@ func ClientText(r io.Reader, responses bool) (text string, complete bool, err er
 			continue
 		}
 		var ev struct {
-			Type    string          `json:"type"`
-			Delta   json.RawMessage `json:"delta"`
-			Error   json.RawMessage `json:"error"`
+			Type  string          `json:"type"`
+			Delta json.RawMessage `json:"delta"`
+			Error json.RawMessage `json:"error"`
+			Text  *string         `json:"text"`
+			Part  *struct {
+				Text *string `json:"text"`
+			} `json:"part"`
+			Item *struct {
+				Content []struct {
+					Text *string `json:"text"`
+				} `json:"content"`
+			} `json:"item"`
+			Response *struct {
+				Output []struct {
+					Content []struct {
+						Text *string `json:"text"`
+					} `json:"content"`
+				} `json:"output"`
+			} `json:"response"`
 			Choices []struct {
 				Delta struct {
 					Content json.RawMessage `json:"content"`
@@ -298,23 +327,48 @@ func ClientText(r io.Reader, responses bool) (text string, complete bool, err er
 			} `json:"choices"`
 		}
 		if json.Unmarshal([]byte(data), &ev) != nil {
-			return "", false, fmt.Errorf("unparsable event")
+			return "", nil, false, fmt.Errorf("unparsable event")
 		}
 		if len(ev.Error) > 0 && string(ev.Error) != "null" || ev.Type == "response.failed" || ev.Type == "error" {
-			return "", false, nil
+			return "", nil, false, nil
 		}
 		var raw json.RawMessage
 		if responses {
-			if ev.Type == "response.completed" {
-				complete = true
-			}
-			if ev.Type == "response.output_text.delta" {
+			switch ev.Type {
+			case "response.output_text.delta":
 				raw = ev.Delta
+			case "response.output_text.done":
+				if ev.Text != nil {
+					copies = append(copies, *ev.Text)
+				}
+			case "response.content_part.done":
+				if ev.Part != nil && ev.Part.Text != nil {
+					copies = append(copies, *ev.Part.Text)
+				}
+			case "response.output_item.done":
+				if ev.Item != nil {
+					for _, c := range ev.Item.Content {
+						if c.Text != nil {
+							copies = append(copies, *c.Text)
+						}
+					}
+				}
+			case "response.completed":
+				complete = true
+				if ev.Response != nil {
+					for _, o := range ev.Response.Output {
+						for _, c := range o.Content {
+							if c.Text != nil {
+								copies = append(copies, *c.Text)
+							}
+						}
+					}
+				}
 			}
 		} else if len(ev.Choices) > 0 {
 			raw = ev.Choices[0].Delta.Content
 			if fr := ev.Choices[0].FinishReason; fr != nil && *fr == "content_filter" {
-				return "", false, nil
+				return "", nil, false, nil
 			}
 		}
 		if len(raw) == 0 || string(raw) == "null" {
@@ -322,12 +376,18 @@ func ClientText(r io.Reader, responses bool) (text string, complete bool, err er
 		}
 		u, err := groundtruth.DecodeJSONString(raw)
 		if err != nil {
-			return "", false, err
+			return "", nil, false, err
 		}
 		units = append(units, u...)
 	}
 	if err := sc.Err(); err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
-	return groundtruth.UnitsToString(units), complete, nil
+	text = groundtruth.UnitsToString(units)
+	for _, c := range copies {
+		if c != text {
+			fulls = append(fulls, c)
+		}
+	}
+	return text, fulls, complete, nil
 }

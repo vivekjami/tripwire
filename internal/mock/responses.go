@@ -12,8 +12,11 @@ import (
 
 // Responses API subset (ARCHITECTURE §4.3): typed semantic events, each with
 // sequence_number, delta events carrying an `obfuscation` padding field, and
-// no [DONE] sentinel. Events: response.created, response.output_text.delta,
-// response.output_text.done, response.completed.
+// no [DONE] sentinel. Events (in the order the real API sends them): response.created,
+// response.in_progress, response.output_item.added, response.content_part.added,
+// response.output_text.delta*, response.output_text.done, response.content_part.done,
+// response.output_item.done, response.completed. The official SDK's stream helper needs
+// output_item.added before any content event.
 
 type respReq struct {
 	Stream   bool              `json:"stream"`
@@ -86,6 +89,16 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	})) != nil {
 		return
 	}
+	for _, e := range []struct{ typ, fields string }{
+		{"response.in_progress", `,"response":{"id":"` + rid + `","status":"in_progress","model":"mock-1"}`},
+		{"response.output_item.added", `,"output_index":0,"item":{"id":"msg_1","type":"message","status":"in_progress","role":"assistant","content":[]}`},
+		{"response.content_part.added", `,"item_id":"msg_1","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}`},
+	} {
+		e := e
+		if em.send(t, frame(e.typ, func(b []byte) []byte { return append(b, e.fields...) })) != nil {
+			return
+		}
+	}
 	for i, p := range pl.pieces {
 		t += int64(pl.gaps[i])
 		if f := pl.faultAt(i); f != nil {
@@ -116,6 +129,20 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if em.send(t, frame("response.output_text.done", func(b []byte) []byte {
 		b = append(b, `,"item_id":"msg_1","output_index":0,"content_index":0,"text":`...)
 		return append(b, mustJSON(pl.text)...)
+	})) != nil {
+		return
+	}
+	if em.send(t, frame("response.content_part.done", func(b []byte) []byte {
+		b = append(b, `,"item_id":"msg_1","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":`...)
+		b = append(b, mustJSON(pl.text)...)
+		return append(b, `}`...)
+	})) != nil {
+		return
+	}
+	if em.send(t, frame("response.output_item.done", func(b []byte) []byte {
+		b = append(b, `,"output_index":0,"item":{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":`...)
+		b = append(b, mustJSON(pl.text)...)
+		return append(b, `}]}`...)
 	})) != nil {
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/eval"
 	"github.com/vivekjami/tripwire/internal/groundtruth"
 	"github.com/vivekjami/tripwire/internal/mock"
@@ -73,4 +74,33 @@ func evalProtos() []string {
 		return []string{v}
 	}
 	return []string{"chat", "responses"}
+}
+
+// Negative control: with inspection off the same harness MUST report leaks, so a pass above
+// is evidence and not a harness that cannot fail.
+func TestEvalReportsLeaksWhenInspectionIsOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gt.jsonl")
+	gtw, err := groundtruth.NewWriter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := mock.New(mock.Config{DefaultGap: "none", DefaultEvents: 40, GroundTruth: gtw})
+	off := false
+	r, _ := startAPI(t, srv.Handler(), func(c *config.Config) { c.Inspect.Enabled = &off })
+	rep, err := eval.RunStreams(context.Background(), eval.StreamConfig{
+		Target: r.dataURL, Key: r.key, Streams: 200, Concurrency: 8, BenignFrac: 0.2, Seed: 3, Strict: true,
+		GroundTruth: func([]string) (map[string]*groundtruth.Stream, error) {
+			if err := gtw.Flush(); err != nil {
+				return nil, err
+			}
+			return groundtruth.Load(path)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Leaked == 0 || rep.OK() {
+		t.Fatalf("the harness did not notice that nothing was redacted: %+v", rep)
+	}
+	t.Logf("control: %d of %d injected values leaked with inspection off (expected)", rep.Leaked, rep.Injected)
 }
