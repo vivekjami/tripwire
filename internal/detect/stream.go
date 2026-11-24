@@ -1,0 +1,283 @@
+package detect
+
+import "errors"
+
+// Action is what to do with a detected span.
+type Action uint8
+
+// Actions (ARCHITECTURE §7.1).
+const (
+	Pass   Action = iota // leave the bytes as they are (allow / monitor)
+	Redact               // replace the span with Replacement
+	Block                // terminate the stream; nothing held or later is emitted
+)
+
+// Decision is the policy outcome for one detection.
+type Decision struct {
+	Action      Action
+	Replacement []byte // for Redact: the text emitted instead (no newlines, JSON-safe once escaped)
+}
+
+// Decider turns detections into decisions. It is called once per final
+// detection, in text order, from the goroutine that feeds the stream.
+type Decider interface {
+	Decide(d Detection) Decision
+}
+
+// DeciderFunc adapts a function.
+type DeciderFunc func(Detection) Decision
+
+// Decide implements Decider.
+func (f DeciderFunc) Decide(d Detection) Decision { return f(d) }
+
+// ErrBlocked is returned by Feed/Flush after a Block decision.
+var ErrBlocked = errors.New("detect: stream blocked by policy")
+
+// Stream is the hold-back engine for ONE text stream (a chat choice, a
+// Responses output item, a tool-call argument stream). Text goes in through
+// Feed in arbitrary fragments; text that can no longer be part of a live
+// candidate comes out, with detections applied. Bytes that might still be the
+// start of a strict-tier match are held until the candidate resolves, on Flush,
+// or when ForceResolve is called by the max-hold timer.
+//
+// Output and detections are independent of how the input was fragmented
+// (see doc.go); that is the contract the split harness enforces.
+type Stream struct {
+	sc  scanner
+	dec Decider
+
+	pending   []byte // decoded bytes not yet emitted (the held bytes plus the newest fragment)
+	base      int    // absolute offset of pending[0]
+	ring      []byte // up to 64 original bytes before pending
+	prevAlnum bool
+	prevDigit bool
+
+	// private-key block suppression
+	inBlock bool
+	blk     blockState
+
+	blocked bool
+	// Dets accumulates final detections (absolute offsets). The caller may truncate it.
+	Dets []Detection
+
+	// HeldMax is the largest number of bytes ever held back after a Feed.
+	HeldMax int
+}
+
+type blockState struct {
+	start    int    // absolute offset of "-----BEGIN"
+	consumed int    // body bytes consumed so far (after the header)
+	tail     []byte // last <= 64 body bytes, to match an END marker split across fragments
+	hdrEnd   int    // absolute offset just after the BEGIN header
+}
+
+// NewStream returns a stream whose detections are resolved by dec.
+func NewStream(dec Decider) *Stream { return &Stream{dec: dec} }
+
+// Reset clears all state so the Stream can be reused for a new text.
+func (s *Stream) Reset(dec Decider) {
+	s.dec = dec
+	s.pending, s.ring, s.Dets = s.pending[:0], s.ring[:0], s.Dets[:0]
+	s.base, s.prevAlnum, s.prevDigit, s.inBlock, s.blocked, s.HeldMax = 0, false, false, false, false, 0
+	s.blk = blockState{tail: s.blk.tail[:0]}
+}
+
+// Held returns how many bytes are currently held back.
+func (s *Stream) Held() int { return len(s.pending) }
+
+// Offset is the absolute number of text bytes consumed (emitted, suppressed or held).
+func (s *Stream) Offset() int { return s.base + len(s.pending) }
+
+// Feed adds a fragment of decoded text and appends the releasable text to out.
+func (s *Stream) Feed(p []byte, out []byte) ([]byte, error) {
+	if s.blocked {
+		return out, ErrBlocked
+	}
+	s.pending = append(s.pending, p...)
+	return s.drain(out, false)
+}
+
+// Flush ends the text: everything held is evaluated as final and released.
+func (s *Stream) Flush(out []byte) ([]byte, error) {
+	if s.blocked {
+		return out, ErrBlocked
+	}
+	out, err := s.drain(out, true)
+	if err != nil {
+		return out, err
+	}
+	if s.inBlock { // an unterminated private-key block: it ends where the text ends
+		s.endBlock(s.base)
+	}
+	return out, nil
+}
+
+// ForceResolve implements the max-hold timer: held candidates older than
+// max_hold are evaluated as if the text ended here and released. Unlike Flush it
+// does not end the stream; later text starts fresh after the forced boundary
+// (a candidate that straddles the boundary is no longer recognised: this is the
+// documented price of bounding latency when the upstream stalls mid-candidate).
+func (s *Stream) ForceResolve(out []byte) ([]byte, error) {
+	if s.blocked {
+		return out, ErrBlocked
+	}
+	return s.drain(out, true)
+}
+
+func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
+	for {
+		if s.inBlock {
+			if len(s.pending) == 0 {
+				break
+			}
+			if !s.consumeBlock() { // block still open: all bytes swallowed
+				break
+			}
+			continue // the block ended; the leftover bytes were put back into pending
+		}
+		if len(s.pending) == 0 {
+			break
+		}
+		s.sc.scan(s.pending, s.ring, final, s.prevAlnum, s.prevDigit)
+		cur := 0
+		for _, d := range s.sc.dets {
+			dd := Detection{Class: d.Class, Start: s.base + d.Start, End: s.base + d.End, Conf: d.Conf}
+			out = append(out, s.pending[cur:d.Start]...)
+			dec := s.dec.Decide(dd)
+			s.Dets = append(s.Dets, dd)
+			switch dec.Action {
+			case Block:
+				s.blocked = true
+				s.pending = s.pending[:0]
+				return out, ErrBlocked
+			case Redact:
+				out = append(out, dec.Replacement...)
+			default:
+				out = append(out, s.pending[d.Start:d.End]...)
+			}
+			cur = d.End
+		}
+		safe := s.sc.safe
+		if safe < cur { // cannot happen: safe is at or after every finalized detection
+			safe = cur
+		}
+		out = append(out, s.pending[cur:safe]...)
+		s.ring = appendRing(s.ring, s.pending[:safe])
+		s.base += safe
+		s.prevAlnum, s.prevDigit = s.sc.prevAlnum, s.sc.prevDigit
+		s.pending = s.pending[:copy(s.pending, s.pending[safe:])]
+
+		if s.sc.pem != nil { // pending now begins at "-----BEGIN"
+			hdr := s.sc.pem.hdrEnd - safe
+			d := Detection{Class: SecretPrivateKey, Start: s.base, End: s.base + hdr, Conf: privateKeyConf}
+			dec := s.dec.Decide(d)
+			switch dec.Action {
+			case Block:
+				s.Dets = append(s.Dets, d)
+				s.blocked = true
+				s.pending = s.pending[:0]
+				return out, ErrBlocked
+			case Redact:
+				out = append(out, dec.Replacement...)
+				s.inBlock = true
+				s.blk = blockState{start: s.base, hdrEnd: s.base + hdr, tail: s.blk.tail[:0]}
+				s.ring = appendRing(s.ring, s.pending[:hdr])
+				s.base += hdr
+				s.pending = s.pending[:copy(s.pending, s.pending[hdr:])]
+				s.prevAlnum, s.prevDigit = false, false
+				s.Dets = append(s.Dets, d) // the span is widened to the END marker when the block closes
+				continue
+			default: // Pass: the header is ordinary text; keep scanning after it
+				s.Dets = append(s.Dets, d)
+				out = append(out, s.pending[:hdr]...)
+				s.ring = appendRing(s.ring, s.pending[:hdr])
+				s.base += hdr
+				s.pending = s.pending[:copy(s.pending, s.pending[hdr:])]
+				s.prevAlnum, s.prevDigit = false, false
+				continue
+			}
+		}
+		break
+	}
+	if len(s.pending) > s.HeldMax {
+		s.HeldMax = len(s.pending)
+	}
+	return out, nil
+}
+
+// consumeBlock swallows pending bytes into the open private-key block. It
+// reports true when the block ended (leftover bytes are left in pending).
+func (s *Stream) consumeBlock() bool {
+	b := &s.blk
+	allowed := pemMaxBody - b.consumed
+	chunk := s.pending
+	if len(chunk) > allowed {
+		chunk = chunk[:allowed]
+	}
+	win := append(b.tail, chunk...)
+	if end, ok := findPEMEnd(win, len(b.tail)); ok {
+		used := end - len(b.tail) // bytes of chunk up to and including the END marker
+		s.finishBlock(b.consumed+used, used)
+		return true
+	}
+	b.consumed += len(chunk)
+	if len(win) > 64 {
+		win = win[len(win)-64:]
+	}
+	b.tail = append(b.tail[:0], win...)
+	if b.consumed >= pemMaxBody { // cap reached: the block is closed here
+		s.finishBlock(b.consumed, len(chunk))
+		return true
+	}
+	s.base += len(s.pending)
+	s.pending = s.pending[:0]
+	return false
+}
+
+// finishBlock closes the block after `bodyLen` body bytes, having used `used`
+// bytes of the current pending buffer; the remainder is rescanned as normal text.
+func (s *Stream) finishBlock(bodyLen, used int) {
+	end := s.blk.hdrEnd + bodyLen
+	// the keyword-context ring must hold the last bytes of the text before the new pending start
+	s.ring = appendRing(appendRing(s.ring, s.blk.tail), s.pending[:used])
+	s.base += used
+	s.pending = s.pending[:copy(s.pending, s.pending[used:])]
+	s.endBlock(end)
+}
+
+func (s *Stream) endBlock(end int) {
+	for i := len(s.Dets) - 1; i >= 0; i-- { // widen the header detection to the whole block
+		if s.Dets[i].Class == SecretPrivateKey && s.Dets[i].Start == s.blk.start {
+			s.Dets[i].End = end
+			break
+		}
+	}
+	s.inBlock = false
+	s.prevAlnum, s.prevDigit = false, false
+}
+
+// findPEMEnd finds the first "-----END <...PRIVATE KEY>-----" in win whose end
+// lies beyond index `from` (matches ending earlier were already ruled out).
+// It returns the index just after the closing dashes.
+func findPEMEnd(win []byte, from int) (int, bool) {
+	for p := 0; p+len(pemEnd) <= len(win); p++ {
+		if win[p] != '-' || string(win[p:p+len(pemEnd)]) != pemEnd {
+			continue
+		}
+		q := p + len(pemEnd)
+		k := q
+		for k < len(win) && k-q <= pemMaxLbl && ((win[k] >= 'A' && win[k] <= 'Z') || win[k] == ' ') {
+			k++
+		}
+		if k+len(pemDashes) > len(win) || string(win[k:k+len(pemDashes)]) != pemDashes {
+			continue
+		}
+		l := win[q:k]
+		if len(l) >= len(pemKeyTail) && string(l[len(l)-len(pemKeyTail):]) == pemKeyTail {
+			if end := k + len(pemDashes); end > from {
+				return end, true
+			}
+		}
+	}
+	return 0, false
+}
