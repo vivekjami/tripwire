@@ -1,0 +1,6 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/38 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 38/38 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 89566 (29853/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 6s, execs: 177751 (29394/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 9s, execs: 267408 (29886/sec), new interesting: 0 (total: 38)
+fuzz: elapsed: 12s, execs: 351051 (27853/sec), new interesting: 0 (total: 38)

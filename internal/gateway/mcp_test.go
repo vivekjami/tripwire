@@ -487,3 +487,14 @@ func TestMCPUpstreamUsesTheGatewaysOAuthTokenNotTheAgents(t *testing.T) {
 		t.Fatalf("upstream saw Authorization %q: the brokered token, never the agent's, must be used", a)
 	}
 }
+
+func TestMCPPublicCacheScopeIsDowngradedBecauseResultsArePerAgent(t *testing.T) {
+	r, _ := mcpRig(t, mock.Config{}, []string{"crm/get_customer"}, nil)
+	got := mcpDo(t, r, "POST", "crm", listBody, s2026("tools/list", ""))
+	if got.code != 200 || !strings.Contains(got.body, `"cacheScope":"private"`) || strings.Contains(got.body, `"public"`) {
+		t.Fatalf("a filtered tools/list must not be cacheable by shared caches: %d %s", got.code, got.body)
+	}
+	if !strings.Contains(got.body, `"resultType":"complete"`) || !strings.Contains(got.body, `"ttlMs"`) {
+		t.Fatalf("other result fields were lost: %s", got.body)
+	}
+}

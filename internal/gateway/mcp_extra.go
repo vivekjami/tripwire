@@ -212,3 +212,27 @@ func paramHeaders(h http.Header) map[string]string {
 }
 
 var _ = mcp.RevLegacy
+
+// privatizeCache downgrades result.cacheScope "public" to "private". 2026-07-28 results of
+// list/read/discover calls may be marked cacheable by shared caches; the gateway's results are
+// per agent (tools/list is filtered to the agent's scope, text is redacted by the agent's policy),
+// so a public mark would let one agent's view be served to another.
+func privatizeCache(data []byte) []byte {
+	if !bytes.Contains(data, []byte(`"cacheScope"`)) {
+		return data
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(data, &top) != nil {
+		return data
+	}
+	var res map[string]json.RawMessage
+	if raw, ok := top["result"]; !ok || json.Unmarshal(raw, &res) != nil {
+		return data
+	}
+	if string(bytes.TrimSpace(res["cacheScope"])) != `"public"` {
+		return data
+	}
+	res["cacheScope"] = json.RawMessage(`"private"`)
+	top["result"] = marshalObj(res)
+	return marshalObj(top)
+}

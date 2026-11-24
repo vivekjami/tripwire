@@ -555,6 +555,9 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 			return nil, false, true
 		}
 	}
+	if isResp && c.rev == mcp.RevStateless {
+		data = privatizeCache(data)
+	}
 	in := a.s.insp
 	if !in.on {
 		return data, false, false
