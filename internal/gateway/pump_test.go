@@ -91,7 +91,7 @@ func TestPumpPerEventPathDoesNotAllocate(t *testing.T) {
 		small, large := measure(20_000, chunk), measure(120_000, chunk)
 		perEvent := float64(int64(large)-int64(small)) / 100_000 // may be slightly negative: GC and pool noise in the setup cost
 		t.Logf("read chunk %5dB: %d allocs for 20k events, %d for 120k -> %.4f allocs/event (marginal)", chunk, small, large, perEvent)
-		if perEvent > 0.001 {
+		if perEvent > 0.01 { // sporadic pool refills after a GC show up as ~0.002; a real per-event allocation is >= 0.06
 			t.Fatalf("read chunk %d: the per-event path allocates (%.4f allocs/event)", chunk, perEvent)
 		}
 	}
