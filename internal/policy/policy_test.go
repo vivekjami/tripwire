@@ -441,3 +441,31 @@ func TestBuiltInDefaultPolicy(t *testing.T) {
 		}
 	}
 }
+
+// FuzzPolicyParse: arbitrary bytes never panic the loader; a policy that loads decides every
+// input without panicking and never returns an action outside allow/redact/block.
+func FuzzPolicyParse(f *testing.F) {
+	f.Add([]byte("version: 1\nrules:\n  - {id: r, match: {class: \"PCI.*\"}, action: redact}\n"))
+	f.Add([]byte(""))
+	f.Add([]byte("version: 1\nmode: monitor\nrules: [{id: a, match: {class: \"*\", direction: [from_model]}, action: block}]\n"))
+	tx, err := DefaultTaxonomy()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		s, _ := Parse(raw, tx)
+		if s == nil {
+			return
+		}
+		for _, cl := range detect.AllClasses() {
+			for d := Direction(0); d < numDirections+1; d++ {
+				for tier := Tier(0); tier < numTiers+1; tier++ {
+					dec := s.Decide(Input{Class: cl, Conf: 90, Direction: d, Dest: Destination{Tier: tier}, Agent: &AgentInfo{ID: "a", Tenant: "t"}})
+					if dec.Action != Allow && dec.Action != Redact && dec.Action != Block {
+						t.Fatalf("action %v", dec.Action)
+					}
+				}
+			}
+		}
+	})
+}
