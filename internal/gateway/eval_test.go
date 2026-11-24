@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,6 +48,11 @@ func TestEvalZeroLeakZeroAlteration(t *testing.T) {
 			}
 			t.Logf("%s: %d streams (%.0f/s), %d injected values %v, leaked %d, altered %d, failed %v, by chunking %v",
 				proto, rep.Streams, rep.StreamsPerSec, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed, rep.ByChunk)
+			if out := os.Getenv("TW_EVAL_OUT"); out != "" { // evidence file for the phase report
+				b, _ := json.MarshalIndent(rep, "", "  ")
+				_ = os.MkdirAll(out, 0o755)
+				_ = os.WriteFile(filepath.Join(out, proto+".json"), b, 0o644)
+			}
 			if rep.Injected == 0 || rep.BenignStreams == 0 {
 				t.Fatalf("degenerate run: %+v", rep)
 			}

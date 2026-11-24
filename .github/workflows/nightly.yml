@@ -1,0 +1,38 @@
+name: nightly
+on:
+  schedule: [{ cron: "17 3 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read }
+
+jobs:
+  eval-100k:
+    # Phase 2 exit criterion: 100 K streams per protocol, every chunking mode, 0 leaked, 0 altered.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: true }
+      - run: TW_EVAL_STREAMS=100000 go test -count=1 -timeout 50m -run 'TestEval' -v ./internal/gateway
+
+  sdk-compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: true }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: python -m venv .venv && .venv/bin/pip install openai mcp
+      - run: TW_PYTHON=$PWD/.venv/bin/python scripts/compat-p2.sh
+      - run: TW_PYTHON=$PWD/.venv/bin/python scripts/compat-mcp.sh
+
+  fuzz-long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: true }
+      - run: FUZZTIME=5m FUZZTIME_LONG=30m scripts/fuzz-long-p2.sh

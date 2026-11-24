@@ -27,6 +27,8 @@ jobs:
         run: go test -count=1 -run 'AllocsPerEvent|ZeroAllocs|SteadyState' ./internal/gateway ./internal/jsonscan ./internal/sse
       - name: compatibility (curl + third-party Go client against gateway -> twmock)
         run: scripts/compat.sh
+      - name: ground-truth stream eval (chat + responses, 5 K streams each; nightly runs 100 K)
+        run: TW_EVAL_STREAMS=5000 go test -count=1 -run 'TestEval' ./internal/gateway
       - name: fuzz smoke (30 s per target)
         run: FUZZTIME=30s scripts/fuzz-smoke.sh
       - name: microbenchmarks

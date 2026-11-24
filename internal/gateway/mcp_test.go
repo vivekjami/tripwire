@@ -498,3 +498,37 @@ func TestMCPPublicCacheScopeIsDowngradedBecauseResultsArePerAgent(t *testing.T) 
 		t.Fatalf("other result fields were lost: %s", got.body)
 	}
 }
+
+func TestMCPStreamThatEndsWithoutAResponseIsReported(t *testing.T) {
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"x\",\"progress\":1}}\n\n")
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	got := mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), s2026("tools/call", "echo"))
+	if !strings.Contains(got.body, "without a response") || !strings.Contains(got.body, `"id":1`) {
+		t.Fatalf("the client was left without an answer: %d %s", got.code, got.body)
+	}
+}
+
+func TestMCPJSONReplyThatIsNotAResponseIsRefused(t *testing.T) {
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jsonrpc":"2.0","method":"sampling/createMessage","id":9,"params":{}}`)
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	if got := mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), s2026("tools/call", "echo")); got.code != 502 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+}

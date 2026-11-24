@@ -632,6 +632,9 @@ func (c *mcpReply) json(raw []byte) {
 		return
 	}
 	out, blocked, bad := c.process(raw)
+	if m, pe := mcp.ParseMessage(raw); !bad && c.req.Kind == mcp.KindRequest && (pe != nil || m.Kind != mcp.KindResponse) {
+		bad = true // a request must be answered by a response, not by a request or notification
+	}
 	switch {
 	case bad:
 		a.m.requests.WithLabelValues(c.rev, "upstream_error").Inc()
@@ -662,6 +665,7 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 	}
 	started := false
 	var total int64
+	answered := false // the final JSON-RPC response of this request was relayed
 	write := func(b []byte) bool {
 		if !started {
 			c.w.WriteHeader(http.StatusOK)
@@ -684,10 +688,16 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 		ev, err := dec.Next()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				end("ok", false)
-				if !started {
-					c.w.WriteHeader(http.StatusOK)
+				if !answered { // a stream that ends without the response would leave the client waiting
+					end("upstream_error", false)
+					if !started {
+						a.fail(c.w, c.req.ID, http.StatusBadGateway, "upstream ended the stream without a response", "bad_upstream_response")
+					} else {
+						write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "upstream ended the stream without a response")))
+					}
+					return
 				}
+				end("ok", false)
 				return
 			}
 			end("upstream_error", false)
@@ -728,6 +738,9 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 			end("blocked", true)
 			write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeBlocked, "blocked by policy")))
 			return
+		}
+		if m, pe := mcp.ParseMessage(out); pe == nil && m.Kind == mcp.KindResponse && bytes.Equal(m.ID, c.req.ID) {
+			answered = true
 		}
 		if bytes.Equal(out, ev.Data) {
 			if !write(ev.Raw) { // verbatim: never re-serialise what did not change
