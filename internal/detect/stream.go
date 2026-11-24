@@ -1,6 +1,9 @@
 package detect
 
-import "errors"
+import (
+	"errors"
+	"unicode/utf8"
+)
 
 // Action is what to do with a detected span.
 type Action uint8
@@ -12,10 +15,53 @@ const (
 	Block                // terminate the stream; nothing held or later is emitted
 )
 
+// Style is how a redaction is rendered when no explicit Replacement is given.
+type Style uint8
+
+// Redaction styles. Every rendering is free of newlines and of SSE/JSON control
+// characters, and the label rendering contains no digits, so it cannot be
+// detected again (idempotence is tested).
+const (
+	StyleLabel     Style = iota // [REDACTED:PCI.PAN]
+	StyleMask                   // one '*' per character of the span (at most 64)
+	StyleMaskLast4              // '*' for all but the last four characters
+)
+
 // Decision is the policy outcome for one detection.
 type Decision struct {
 	Action      Action
+	Style       Style  // used when Replacement is nil
 	Replacement []byte // for Redact: the text emitted instead (no newlines, JSON-safe once escaped)
+}
+
+// RenderReplacement appends the replacement for a redacted span.
+func RenderReplacement(dst []byte, c Class, st Style, span []byte) []byte {
+	switch st {
+	case StyleMask, StyleMaskLast4:
+		n := 0
+		for i := 0; i < len(span); {
+			_, w := decodeRuneLen(span[i:])
+			i += w
+			n++
+		}
+		if n > 64 {
+			n = 64
+		}
+		keep := 0
+		if st == StyleMaskLast4 && n > 4 {
+			keep = 4
+		}
+		for i := 0; i < n-keep; i++ {
+			dst = append(dst, '*')
+		}
+		if keep > 0 {
+			return append(dst, lastRunes(span, keep)...)
+		}
+		return dst
+	}
+	dst = append(dst, "[REDACTED:"...)
+	dst = append(dst, c.String()...)
+	return append(dst, ']')
 }
 
 // Decider turns detections into decisions. It is called once per final
@@ -151,7 +197,11 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				s.pending = s.pending[:0]
 				return out, ErrBlocked
 			case Redact:
-				out = append(out, dec.Replacement...)
+				if dec.Replacement != nil {
+					out = append(out, dec.Replacement...)
+				} else {
+					out = RenderReplacement(out, d.Class, dec.Style, s.pending[d.Start:d.End])
+				}
 			default:
 				out = append(out, s.pending[d.Start:d.End]...)
 			}
@@ -178,7 +228,11 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				s.pending = s.pending[:0]
 				return out, ErrBlocked
 			case Redact:
-				out = append(out, dec.Replacement...)
+				if dec.Replacement != nil {
+					out = append(out, dec.Replacement...)
+				} else {
+					out = RenderReplacement(out, SecretPrivateKey, dec.Style, nil)
+				}
 				s.inBlock = true
 				s.blk = blockState{start: s.base, hdrEnd: s.base + hdr, tail: s.blk.tail[:0]}
 				s.ring = appendRing(s.ring, s.pending[:hdr])
@@ -280,4 +334,22 @@ func findPEMEnd(win []byte, from int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func decodeRuneLen(b []byte) (rune, int) {
+	r, n := utf8.DecodeRune(b)
+	if n == 0 {
+		n = 1
+	}
+	return r, n
+}
+
+// lastRunes returns the last k runes of b (all of b if it has fewer).
+func lastRunes(b []byte, k int) []byte {
+	i := len(b)
+	for ; k > 0 && i > 0; k-- {
+		_, w := utf8.DecodeLastRune(b[:i])
+		i -= w
+	}
+	return b[i:]
 }
