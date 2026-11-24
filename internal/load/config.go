@@ -52,6 +52,7 @@ type Config struct {
 
 	// MCP workload
 	MCPVersion      string // 2026-07-28 | 2025-11-25
+	MCPPath         string // request path (default /mcp; the gateway serves /mcp/{server})
 	MCPTool         string
 	MCPMismatchFrac float64 // fraction sent with a deliberately wrong Mcp-Name (expect rejection)
 

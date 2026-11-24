@@ -42,6 +42,12 @@
             },
             "type": "object"
           },
+          "mcp_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "models": {
             "items": {
               "type": "string"
@@ -310,6 +316,50 @@
             "key_file": {
               "type": "string"
             }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "mcp": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_origins": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pin_file": {
+          "type": "string"
+        },
+        "servers": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "credential_file": {
+                "type": "string"
+              },
+              "h2c": {
+                "type": "boolean"
+              },
+              "retries": {
+                "type": "integer"
+              },
+              "tier": {
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Go duration, e.g. 5s",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "type": "object"
         }

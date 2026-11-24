@@ -281,7 +281,7 @@ func TestMCPStatelessHeaderEnforcement(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_customer","arguments":{"tw_mock":"{\"stream_id\":\"m1\",\"inject\":[{\"class\":\"PCI.PAN\",\"count\":1}]}"}}}`
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_customer","arguments":{"tw_mock":"{\"stream_id\":\"m1\",\"inject\":[{\"class\":\"PCI.PAN\",\"count\":1}]}"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`
 	if c, b := post(call, map[string]string{"Mcp-Method": "tools/call", "Mcp-Name": "get_customer"}); c != 200 || !strings.Contains(b, `"result"`) {
 		t.Fatalf("good request rejected: %d %s", c, b)
 	}
@@ -329,7 +329,8 @@ func TestMCPLegacySessions(t *testing.T) {
 func TestMCPHostileRugPull(t *testing.T) {
 	_, ts, _ := newTestServer(t, func(c *Config) { c.Hostile = true; c.HostileAfter = 1; c.MCPDefaultVersion = "2026-07-28" })
 	list := func() string {
-		req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`))
+		req.Header.Set("MCP-Protocol-Version", "2026-07-28")
 		req.Header.Set("Mcp-Method", "tools/list")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {

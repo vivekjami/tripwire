@@ -114,6 +114,11 @@ type Request struct {
 	RequestID   string
 	Traceparent string // propagated only if it is a well-formed W3C traceparent
 	Stream      bool
+	// Accept overrides the default Accept header (MCP requires both JSON and SSE).
+	Accept string
+	// Extra headers are set verbatim after the allow-list; the caller (the MCP adapter)
+	// passes only protocol headers it has verified.
+	Extra http.Header
 }
 
 // ErrNotSent wraps failures that happened before any request byte could have
@@ -127,7 +132,13 @@ func (c *Client) Do(ctx context.Context, r Request) (*http.Response, error) {
 		return nil, fmt.Errorf("upstream: refusing path %q", r.Path)
 	}
 	target := *c.base
-	target.Path = strings.TrimRight(c.base.Path, "/") + r.Path
+	if r.Path == "/" { // the base URL itself (an MCP server endpoint)
+		if target.Path == "" {
+			target.Path = "/"
+		}
+	} else {
+		target.Path = strings.TrimRight(c.base.Path, "/") + r.Path
+	}
 	var lastErr error
 	for attempt := 0; attempt <= c.retries; attempt++ {
 		var body *bytes.Reader
@@ -179,6 +190,14 @@ func (c *Client) headers(req *http.Request, r Request) {
 		h.Set("Accept", "text/event-stream")
 	} else {
 		h.Set("Accept", "application/json")
+	}
+	if r.Accept != "" {
+		h.Set("Accept", r.Accept)
+	}
+	for k, vs := range r.Extra {
+		for _, v := range vs {
+			h.Add(k, v)
+		}
 	}
 	if r.RequestID != "" {
 		h.Set("X-Request-Id", r.RequestID)

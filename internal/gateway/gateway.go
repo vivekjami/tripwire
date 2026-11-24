@@ -72,6 +72,7 @@ type Server struct {
 
 	inflight *auth.Gate
 	insp     *inspection
+	mcpm     *mcpMetrics
 	lin      *lineage.Pipeline
 	ids      *lineage.IDGen
 	ready    atomic.Bool
@@ -128,15 +129,27 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 		opt.Metrics = obs.NewRegistry()
 	}
 	s := &Server{cfg: cfg, opt: opt, log: opt.Log, m: newMetrics(opt.Metrics), inflight: auth.NewGate(cfg.Limits.GlobalInflight)}
+	s.mcpm = newMCPMetrics(opt.Metrics)
 	if opt.Routes == nil {
+		var chat http.Handler = http.HandlerFunc(notImplemented)
 		if len(cfg.Routes) > 0 {
 			api, err := s.newChatAPI()
 			if err != nil {
 				return nil, err
 			}
-			s.opt.Routes = api.Handler()
+			chat = api.Handler()
+		}
+		if len(cfg.MCP.Servers) > 0 {
+			mapi, err := s.newMCPAPI()
+			if err != nil {
+				return nil, err
+			}
+			mux := http.NewServeMux()
+			mux.Handle("/mcp/{server}", mapi)
+			mux.Handle("/", chat)
+			s.opt.Routes = mux
 		} else {
-			s.opt.Routes = http.HandlerFunc(notImplemented)
+			s.opt.Routes = chat
 		}
 	}
 	pepper, err := auth.ReadPepper(cfg.Auth.PepperFile)

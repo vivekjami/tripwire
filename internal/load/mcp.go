@@ -22,7 +22,7 @@ const (
 func (r *Runner) session() (string, error) {
 	r.mcpSessOnce.Do(func() {
 		body := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"` + mcpLegacy + `","capabilities":{},"clientInfo":{"name":"twload","version":"0"}}}`
-		req, err := http.NewRequestWithContext(r.ctx, http.MethodPost, r.cfg.Target+"/mcp", bytes.NewReader([]byte(body)))
+		req, err := http.NewRequestWithContext(r.ctx, http.MethodPost, r.cfg.Target+r.cfg.mcpPath(), bytes.NewReader([]byte(body)))
 		if err != nil {
 			r.mcpSessErr = err
 			return
@@ -52,15 +52,20 @@ func (r *Runner) doMCP(id string, seq int64, events int) outcome {
 	type params struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
+		Meta      map[string]any `json:"_meta,omitempty"`
+	}
+	var meta map[string]any
+	if c.MCPVersion == mcpStateless {
+		meta = map[string]any{"io.modelcontextprotocol/protocolVersion": mcpStateless}
 	}
 	body, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": seq + 1, "method": "tools/call",
-		"params": params{Name: c.MCPTool, Arguments: map[string]any{"tw_mock": string(sj)}},
+		"params": params{Name: c.MCPTool, Arguments: map[string]any{"tw_mock": string(sj)}, Meta: meta},
 	})
 
 	ctx, cancel := context.WithTimeout(r.ctx, c.RequestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Target+"/mcp", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Target+c.mcpPath(), bytes.NewReader(body))
 	if err != nil {
 		return outcome{err: "build_request"}
 	}
@@ -143,4 +148,11 @@ func lastSSEData(raw []byte) []byte {
 		}
 	}
 	return last
+}
+
+func (c Config) mcpPath() string {
+	if c.MCPPath != "" {
+		return c.MCPPath
+	}
+	return "/mcp"
 }

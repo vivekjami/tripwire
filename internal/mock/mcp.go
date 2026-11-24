@@ -3,6 +3,7 @@ package mock
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -96,12 +97,25 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		// Spec requires Mcp-Method (and Mcp-Name for named methods) to mirror the
 		// body. A server must reject mismatches; a GATEWAY must do the same, which
 		// is why twload can send mismatching requests (F-25).
+		// -32020 HeaderMismatch, HTTP 400 (verified against the 2026-07-28 spec).
 		if r.Header.Get("Mcp-Method") != req.Method {
-			rpcError(w, http.StatusBadRequest, req.ID, -32001, "header/body mismatch: Mcp-Method")
+			rpcError(w, http.StatusBadRequest, req.ID, -32020, "HeaderMismatch: Mcp-Method")
 			return
 		}
-		if name != "" && r.Header.Get("Mcp-Name") != name {
-			rpcError(w, http.StatusBadRequest, req.ID, -32001, "header/body mismatch: Mcp-Name")
+		if name != "" {
+			got := r.Header.Get("Mcp-Name")
+			if strings.HasPrefix(got, "=?base64?") && strings.HasSuffix(got, "?=") {
+				if b, err := base64.StdEncoding.DecodeString(got[9 : len(got)-2]); err == nil {
+					got = string(b)
+				}
+			}
+			if got != name {
+				rpcError(w, http.StatusBadRequest, req.ID, -32020, "HeaderMismatch: Mcp-Name")
+				return
+			}
+		}
+		if !metaVersionMatches(req.Params, ver) {
+			rpcError(w, http.StatusBadRequest, req.ID, -32020, "HeaderMismatch: params._meta protocolVersion")
 			return
 		}
 	case mcpLegacy:
@@ -130,6 +144,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			"protocolVersion": ver,
 			"capabilities":    map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "twmock", "version": "0"},
+		})
+	case "server/discover":
+		rpcResult(w, req.ID, map[string]any{
+			"supportedVersions": []string{mcpStateless, mcpLegacy},
+			"capabilities":      map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}},
+			"serverInfo":        map[string]any{"name": "twmock", "version": "0"},
 		})
 	case "tools/list":
 		n := s.listCalls.Add(1)
@@ -168,6 +188,17 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	default:
 		rpcError(w, http.StatusOK, req.ID, -32601, "method not found")
 	}
+}
+
+func metaVersionMatches(params json.RawMessage, ver string) bool {
+	var p struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	v, _ := p.Meta["io.modelcontextprotocol/protocolVersion"].(string)
+	return v == ver
 }
 
 func mcpName(req rpcReq) string {

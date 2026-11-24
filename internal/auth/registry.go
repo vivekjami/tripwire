@@ -21,6 +21,7 @@ type Agent struct {
 	Groups     []string
 	Clearances []string // class patterns this agent is cleared for
 	Tools      []Glob   // allowed model tool names; empty = unrestricted
+	MCPTools   []Glob   // allowed "server/tool" names on the MCP surface; empty = none
 	Admin      bool     // may read Server-Timing
 	MaxBody    int64    // 0 = use the global body limit
 
@@ -40,6 +41,17 @@ func (a *Agent) ToolAllowed(name string) bool {
 		return true
 	}
 	for _, g := range a.Tools {
+		if g.Match(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// MCPToolAllowed reports whether the agent may use the MCP tool "server/tool".
+// Default deny: an agent with no mcp_tools reaches none.
+func (a *Agent) MCPToolAllowed(name string) bool {
+	for _, g := range a.MCPTools {
 		if g.Match(name) {
 			return true
 		}
@@ -142,6 +154,9 @@ func Build(cfg *config.Config, pepper []byte, prev *Registry) (*Registry, error)
 			rps: ac.Limits.RPS, burst: ac.Limits.Burst, nStrms: int64(ac.Limits.ConcurrentStreams)}
 		for _, m := range ac.Models {
 			a.Models = append(a.Models, CompileGlob(m))
+		}
+		for _, t := range ac.MCPTools {
+			a.MCPTools = append(a.MCPTools, CompileGlob(t))
 		}
 		for _, t := range ac.Tools {
 			a.Tools = append(a.Tools, CompileGlob(t))

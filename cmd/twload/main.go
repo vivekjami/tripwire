@@ -80,6 +80,7 @@ func runCmd(args []string) int {
 		faultFrac  = fs.Float64("fault-frac", 0, "fraction of requests carrying the fault")
 
 		mcpVer      = fs.String("mcp-version", "2025-11-25", "MCP protocol revision to speak")
+		mcpPath     = fs.String("mcp-path", "/mcp", "MCP request path (a gateway serves /mcp/{server})")
 		mcpTool     = fs.String("mcp-tool", "get_customer", "tool to call")
 		mcpMismatch = fs.Float64("mcp-mismatch-frac", 0, "fraction of 2026-07-28 requests with a wrong Mcp-Name header (must be rejected)")
 		idle        = fs.Int("idle-conns", 0, "open this many idle TCP connections (connection storm)")
@@ -101,7 +102,7 @@ func runCmd(args []string) int {
 		RunID: *runID, Target: *target, Mode: *mode, Surface: *surface, H2C: *h2c, TLSCA: *tlsCA, H2TLS: *h2tls,
 		Rate: *rate, Duration: *dur, Warmup: *warm, Seed: *seed, MaxInflight: *maxIn, SpinMargin: *spin,
 		StreamFrac: *streamFrac, Events: *events, Gap: *gap, Chunk: *chunk, InjectFrac: *injectFrac, FaultFrac: *faultFrac,
-		MCPVersion: *mcpVer, MCPTool: *mcpTool, MCPMismatchFrac: *mcpMismatch, IdleConns: *idle,
+		MCPVersion: *mcpVer, MCPPath: *mcpPath, MCPTool: *mcpTool, MCPMismatchFrac: *mcpMismatch, IdleConns: *idle,
 		GTLog: *gt, EmitLog: *emitLog, EmitSample: *emitSmp, CheckSample: *chkSmp,
 		SUTMetrics: *sut, MockStats: *mockSt,
 	}

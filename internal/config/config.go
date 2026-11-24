@@ -29,6 +29,7 @@ type Config struct {
 	Runtime   Runtime             `yaml:"runtime"`
 	Upstreams map[string]Upstream `yaml:"upstreams"`
 	Routes    []Route             `yaml:"routes"`
+	MCP       MCP                 `yaml:"mcp"`
 	Lineage   Lineage             `yaml:"lineage"`
 	Policy    Policy              `yaml:"policy"`
 	Inspect   Inspect             `yaml:"inspect"`
@@ -85,6 +86,20 @@ type Upstream struct {
 	H2C            bool          `yaml:"h2c"`             // speak cleartext HTTP/2 to an http:// upstream
 	Tier           string        `yaml:"tier"`            // trust tier of this destination: internal | external (default) | third_party
 	Retries        int           `yaml:"retries"`         // retries (0-3) of requests that provably never reached the upstream; 0 = none
+}
+
+// MCP configures the MCP gateway surface (POST /mcp/{server}).
+type MCP struct {
+	// Servers are the MCP servers agents may reach, by name. Each is called with the
+	// gateway's own credential, never the agent's token.
+	Servers map[string]Upstream `yaml:"servers"`
+	// AllowedOrigins are the Origin header values accepted on /mcp requests (exact match).
+	// A request without an Origin header is accepted (non-browser clients); one with an
+	// unlisted Origin is refused with 403 (DNS-rebinding defence, required by both revisions).
+	AllowedOrigins []string `yaml:"allowed_origins"`
+	// PinFile persists tool-definition pins (JSON object "server/tool" -> sha256). Without it,
+	// pins live in memory and a restart re-trusts whatever the server then advertises.
+	PinFile string `yaml:"pin_file"`
 }
 
 // Policy locates the policy file. An empty file means the built-in default
@@ -185,8 +200,11 @@ type Agent struct {
 	Clearances []string `yaml:"clearances"`
 	// Tools restricts which function/tool names the model may call for this agent
 	// (glob list). Empty = no restriction beyond the tools declared in the request.
-	Tools  []string    `yaml:"tools"`
-	Limits AgentLimits `yaml:"limits"`
+	Tools []string `yaml:"tools"`
+	// MCPTools is the agent's MCP scope: globs over "server/tool". Unlike Tools, an empty
+	// list means NO MCP tool is reachable (default deny).
+	MCPTools []string    `yaml:"mcp_tools"`
+	Limits   AgentLimits `yaml:"limits"`
 }
 
 // AgentLimits are per-agent rate and concurrency limits.
@@ -425,6 +443,26 @@ func (c *Config) validate(root *yaml.Node) Errors {
 		}
 		if u.H2C && !strings.HasPrefix(u.URL, "http://") {
 			add("upstreams."+n+".h2c", "h2c requires an http:// URL (https negotiates h2 via ALPN)", "upstreams", n, "h2c")
+		}
+	}
+	mnames := make([]string, 0, len(c.MCP.Servers))
+	for n := range c.MCP.Servers {
+		mnames = append(mnames, n)
+	}
+	sort.Strings(mnames)
+	for _, n := range mnames {
+		u := c.MCP.Servers[n]
+		if !validID(n) {
+			add("mcp.servers."+n, "server name must be 1-64 chars of [a-z0-9-]", "mcp", "servers", n)
+		}
+		if !strings.HasPrefix(u.URL, "http://") && !strings.HasPrefix(u.URL, "https://") {
+			add("mcp.servers."+n+".url", "must be an http:// or https:// URL", "mcp", "servers", n, "url")
+		}
+		if u.Timeout < 0 {
+			add("mcp.servers."+n+".timeout", "must be >= 0", "mcp", "servers", n, "timeout")
+		}
+		if u.Tier != "" && u.Tier != "internal" && u.Tier != "external" && u.Tier != "third_party" {
+			add("mcp.servers."+n+".tier", "must be internal, external or third_party", "mcp", "servers", n, "tier")
 		}
 	}
 	for i, r := range c.Routes {
