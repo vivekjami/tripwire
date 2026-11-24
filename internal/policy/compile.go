@@ -70,14 +70,6 @@ var (
 	kindNames = map[string]bool{"model": true, "tool": true, "user": true}
 )
 
-func popcount(x uint8) int {
-	n := 0
-	for ; x != 0; x &= x - 1 {
-		n++
-	}
-	return n
-}
-
 // Parse strictly parses, validates, lints and compiles a policy. Findings that
 // are errors stop compilation (the returned Problems then has errors); warnings
 // are returned alongside a usable Snapshot.

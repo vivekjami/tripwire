@@ -106,6 +106,11 @@ type Stream struct {
 	// Dets accumulates final detections (absolute offsets). The caller may truncate it.
 	Dets []Detection
 
+	// OnEmit, when set, is called with every chunk appended to the output, in
+	// order, immediately before the next Decide call. Callers use it to track
+	// context about the OUTPUT text (e.g. whether a JSON string is open).
+	OnEmit func([]byte)
+
 	// HeldMax is the largest number of bytes ever held back after a Feed.
 	HeldMax int
 }
@@ -188,7 +193,7 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 		cur := 0
 		for _, d := range s.sc.dets {
 			dd := Detection{Class: d.Class, Start: s.base + d.Start, End: s.base + d.End, Conf: d.Conf}
-			out = append(out, s.pending[cur:d.Start]...)
+			out = s.put(out, s.pending[cur:d.Start])
 			dec := s.dec.Decide(dd)
 			s.Dets = append(s.Dets, dd)
 			switch dec.Action {
@@ -198,12 +203,14 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				return out, ErrBlocked
 			case Redact:
 				if dec.Replacement != nil {
-					out = append(out, dec.Replacement...)
+					out = s.put(out, dec.Replacement)
 				} else {
+					n := len(out)
 					out = RenderReplacement(out, d.Class, dec.Style, s.pending[d.Start:d.End])
+					s.notify(out[n:])
 				}
 			default:
-				out = append(out, s.pending[d.Start:d.End]...)
+				out = s.put(out, s.pending[d.Start:d.End])
 			}
 			cur = d.End
 		}
@@ -211,7 +218,7 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 		if safe < cur { // cannot happen: safe is at or after every finalized detection
 			safe = cur
 		}
-		out = append(out, s.pending[cur:safe]...)
+		out = s.put(out, s.pending[cur:safe])
 		s.ring = appendRing(s.ring, s.pending[:safe])
 		s.base += safe
 		s.prevAlnum, s.prevDigit = s.sc.prevAlnum, s.sc.prevDigit
@@ -229,9 +236,11 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				return out, ErrBlocked
 			case Redact:
 				if dec.Replacement != nil {
-					out = append(out, dec.Replacement...)
+					out = s.put(out, dec.Replacement)
 				} else {
+					n := len(out)
 					out = RenderReplacement(out, SecretPrivateKey, dec.Style, nil)
+					s.notify(out[n:])
 				}
 				s.inBlock = true
 				s.blk = blockState{start: s.base, hdrEnd: s.base + hdr, tail: s.blk.tail[:0]}
@@ -243,7 +252,7 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				continue
 			default: // Pass: the header is ordinary text; keep scanning after it
 				s.Dets = append(s.Dets, d)
-				out = append(out, s.pending[:hdr]...)
+				out = s.put(out, s.pending[:hdr])
 				s.ring = appendRing(s.ring, s.pending[:hdr])
 				s.base += hdr
 				s.pending = s.pending[:copy(s.pending, s.pending[hdr:])]
@@ -257,6 +266,21 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 		s.HeldMax = len(s.pending)
 	}
 	return out, nil
+}
+
+func (s *Stream) put(out, p []byte) []byte {
+	if len(p) == 0 {
+		return out
+	}
+	out = append(out, p...)
+	s.notify(p)
+	return out
+}
+
+func (s *Stream) notify(p []byte) {
+	if s.OnEmit != nil && len(p) > 0 {
+		s.OnEmit(p)
+	}
 }
 
 // consumeBlock swallows pending bytes into the open private-key block. It

@@ -1,0 +1,104 @@
+// Package inspect applies detection and policy to OpenAI-style traffic:
+// streamed chat events (this file and chat_stream.go) and whole documents
+// (request bodies and non-stream responses, document.go). It owns the rewriting
+// rules: text that is unchanged is forwarded byte-for-byte; rewritten text is
+// spliced into the original bytes, never re-serialized.
+package inspect
+
+import (
+	"time"
+
+	"github.com/vivekjami/tripwire/internal/detect"
+)
+
+// Mode is how a held event is presented to the client (ARCHITECTURE §5.6).
+type Mode uint8
+
+// Event modes.
+const (
+	EmptyDelta Mode = iota // the event is kept, with its text emptied (default)
+	Elide                  // an event that carried only held text is dropped
+	Coalesce               // like Elide; held text rides on the next event, and a trailing event is synthesized at the end
+)
+
+// ParseMode converts a configuration value.
+func ParseMode(s string) (Mode, bool) {
+	switch s {
+	case "empty-delta", "":
+		return EmptyDelta, true
+	case "elide":
+		return Elide, true
+	case "coalesce":
+		return Coalesce, true
+	}
+	return EmptyDelta, false
+}
+
+// Kind identifies the text stream within a choice.
+type Kind uint8
+
+// Text kinds.
+const (
+	KindContent Kind = iota
+	KindRefusal
+	KindToolArgs
+)
+
+// Reason says why a stream was stopped.
+type Reason uint8
+
+// Verdict reasons.
+const (
+	ReasonNone Reason = iota
+	ReasonPolicy
+	ReasonToolNotAllowed
+	ReasonTooManyMatches
+	ReasonBadEvent
+)
+
+func (r Reason) String() string {
+	return [...]string{"none", "policy", "tool_not_allowed", "too_many_matches", "bad_event"}[r]
+}
+
+// Verdict is the result of processing an event.
+type Verdict struct {
+	Blocked bool
+	Reason  Reason
+	Class   detect.Class // the class behind a policy block
+	Tool    string       // the offending tool name
+}
+
+// EmitKind says what Emit is being asked to send.
+type EmitKind uint8
+
+// Emit kinds.
+const (
+	Verbatim    EmitKind = iota // forward the original event bytes unchanged (data is nil)
+	Rewritten                   // forward data in place of the original event
+	Synthesized                 // an extra event inserted by the inspector (data is its JSON)
+)
+
+// Emit receives the output of the inspector. data is valid only for the duration of the call.
+type Emit func(k EmitKind, data []byte)
+
+// Stats are per-stream counters for the request event.
+type Stats struct {
+	Detections int
+	Redactions int
+	Blocks     int
+	HeldMax    int // largest number of bytes held back at once, over all text streams
+}
+
+// Config configures a ChatInspector.
+type Config struct {
+	Mode Mode
+	// NewDecider returns the decider for text of kind k (policy adapter). Called
+	// once per text stream.
+	NewDecider func(k Kind) detect.Decider
+	// ToolAllowed reports whether the model may call the named tool (agent scope
+	// and the tools declared in the request). nil allows everything.
+	ToolAllowed func(name string) bool
+	MaxMatches  int           // detections per stream before it is stopped (0 = unlimited)
+	MaxHold     time.Duration // held candidates older than this are resolved as-is
+	Now         func() time.Time
+}

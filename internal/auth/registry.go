@@ -15,11 +15,14 @@ import (
 
 // Agent is the compiled, immutable view of one agent plus its live limiters.
 type Agent struct {
-	ID      string
-	Tenant  string
-	Models  []Glob
-	Admin   bool  // may read Server-Timing
-	MaxBody int64 // 0 = use the global body limit
+	ID         string
+	Tenant     string
+	Models     []Glob
+	Groups     []string
+	Clearances []string // class patterns this agent is cleared for
+	Tools      []Glob   // allowed model tool names; empty = unrestricted
+	Admin      bool     // may read Server-Timing
+	MaxBody    int64    // 0 = use the global body limit
 
 	Rate    *Bucket
 	Streams *Gate
@@ -27,6 +30,21 @@ type Agent struct {
 	rps    float64
 	burst  int
 	nStrms int64
+}
+
+// ToolAllowed reports whether the model may call the named tool for this agent.
+// An agent with no configured tool list is unrestricted here (the request's own
+// tools[] still applies).
+func (a *Agent) ToolAllowed(name string) bool {
+	if len(a.Tools) == 0 {
+		return true
+	}
+	for _, g := range a.Tools {
+		if g.Match(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelAllowed reports whether the agent may use model (exact-string matching).
@@ -120,10 +138,13 @@ func Build(cfg *config.Config, pepper []byte, prev *Registry) (*Registry, error)
 		}
 	}
 	for _, ac := range cfg.Agents {
-		a := &Agent{ID: ac.ID, Tenant: ac.Tenant, Admin: ac.Admin, MaxBody: ac.Limits.MaxBody,
+		a := &Agent{ID: ac.ID, Tenant: ac.Tenant, Admin: ac.Admin, Groups: ac.Groups, Clearances: ac.Clearances, MaxBody: ac.Limits.MaxBody,
 			rps: ac.Limits.RPS, burst: ac.Limits.Burst, nStrms: int64(ac.Limits.ConcurrentStreams)}
 		for _, m := range ac.Models {
 			a.Models = append(a.Models, CompileGlob(m))
+		}
+		for _, t := range ac.Tools {
+			a.Tools = append(a.Tools, CompileGlob(t))
 		}
 		a.Rate, a.Streams = NewBucket(a.rps, a.burst), NewGate(a.nStrms)
 		if prev != nil {

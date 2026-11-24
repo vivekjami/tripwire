@@ -1,0 +1,18 @@
+# Built-in default policy: used when no policy file is configured, so that an
+# unconfigured gateway still protects the strict-tier classes.
+#
+# Everything the T1 detectors find at confidence >= 85 is redacted in both
+# directions; private keys and cloud/vendor secrets in model OUTPUT are redacted,
+# never allowed through. Lower-confidence findings are reported in monitor mode
+# only (they are recorded as would_have, nothing is applied), which is how a new
+# rule is introduced (ARCHITECTURE §7.2).
+version: 1
+default_action: allow
+rules:
+  - id: default-redact-strict
+    match: { class: ["PCI.*", "FIN.*", "GOV.*", "SECRET.*"], min_confidence: 85 }
+    action: redact
+  - id: default-monitor-uncertain
+    mode: monitor
+    match: { class: ["PCI.*", "FIN.*", "GOV.*", "SECRET.*"], min_confidence: 30 }
+    action: redact

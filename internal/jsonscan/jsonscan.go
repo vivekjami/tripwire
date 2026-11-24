@@ -129,6 +129,10 @@ type parser struct {
 	locs   []Loc
 	choice int32
 	tool   int32
+	// Index fields: a streamed chunk carries "index" inside the choice (and the
+	// tool call) object, which is NOT the array position. They are read while the
+	// object is parsed and applied to the locations found inside it.
+	choiceIdx, toolIdx int32
 }
 
 type keyRef struct {
@@ -180,6 +184,7 @@ const (
 	LocRefusal
 	LocToolName
 	LocToolArgs
+	LocFinish // choices[i].finish_reason when it is a string (the choice is complete)
 )
 
 // Loc locates one text-bearing JSON string (quotes included).
@@ -234,6 +239,11 @@ func (p *parser) childCtx(parent ctx, key []byte, idx int) ctx {
 func (p *parser) emitString(parent ctx, key []byte, start int) {
 	var k uint8
 	switch parent {
+	case ctxChoice:
+		if string(key) != "finish_reason" {
+			return
+		}
+		k = LocFinish
 	case ctxDelta:
 		switch string(key) {
 		case "content":
@@ -284,6 +294,15 @@ func (p *parser) value(depth int, parent ctx, key []byte, idx int) (Span, error)
 	case c == '-' || c >= '0' && c <= '9':
 		if err := p.number(); err != nil {
 			return Span{}, err
+		}
+		if p.locate && (parent == ctxChoice || parent == ctxToolCall) && string(key) == "index" {
+			if v, ok := smallInt(p.b[start:p.i]); ok {
+				if parent == ctxChoice {
+					p.choiceIdx = v
+				} else {
+					p.toolIdx = v
+				}
+			}
 		}
 		return Span{start, p.i, Number}, nil
 	case c == 't':
@@ -469,8 +488,32 @@ func (p *parser) escape() error {
 	return p.fail("invalid escape")
 }
 
+// smallInt parses a short non-negative integer literal.
+func smallInt(b []byte) (int32, bool) {
+	if len(b) == 0 || len(b) > 6 {
+		return 0, false
+	}
+	var v int32
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + int32(c-'0')
+	}
+	return v, true
+}
+
 func (p *parser) object(depth int, c ctx) (Span, error) {
 	st := p.i
+	var locStart int
+	if p.locate && (c == ctxChoice || c == ctxToolCall) {
+		locStart = len(p.locs)
+		if c == ctxChoice {
+			p.choiceIdx = -1
+		} else {
+			p.toolIdx = -1
+		}
+	}
 	if depth+1 > p.lim.MaxDepth && p.lim.MaxDepth > 0 {
 		return Span{}, p.fail("nesting too deep")
 	}
@@ -542,6 +585,15 @@ func (p *parser) object(depth int, c ctx) (Span, error) {
 		case '}':
 			p.i++
 			p.keyStack, p.arena = p.keyStack[:base], p.arena[:abase] // (error paths reset in scan)
+			if p.locate && c == ctxChoice && p.choiceIdx >= 0 {
+				for k := locStart; k < len(p.locs); k++ {
+					p.locs[k].Choice = p.choiceIdx
+				}
+			} else if p.locate && c == ctxToolCall && p.toolIdx >= 0 {
+				for k := locStart; k < len(p.locs); k++ {
+					p.locs[k].Tool = p.toolIdx
+				}
+			}
 			return Span{st, p.i, Object}, nil
 		default:
 			return Span{}, p.fail("expected ',' or '}'")

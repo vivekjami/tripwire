@@ -386,3 +386,40 @@ func hex4s(r rune) string {
 	const h = "0123456789abcdef"
 	return string([]byte{h[r>>12&0xF], h[r>>8&0xF], h[r>>4&0xF], h[r&0xF]})
 }
+
+// A streamed chunk for choice 2 sits at array position 0 and names itself with
+// "index"; likewise a tool-call fragment. Locations must carry those indices,
+// whatever order the keys come in.
+func TestLocatorUsesIndexFieldsNotArrayPositions(t *testing.T) {
+	cases := []struct {
+		doc          string
+		choice, tool int32
+	}{
+		{`{"choices":[{"index":2,"delta":{"content":"x"}}]}`, 2, -1},
+		{`{"choices":[{"delta":{"content":"x"},"index":2}]}`, 2, -1},
+		{`{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"x"},"index":3}]},"index":1}]}`, 1, 3},
+		{`{"choices":[{"index":1,"delta":{"tool_calls":[{"index":3,"function":{"arguments":"x"}}]}}]}`, 1, 3},
+		{`{"choices":[{"delta":{"content":"x"}}]}`, 0, -1}, // no index field: array position
+	}
+	for _, c := range cases {
+		s := newStreamScanner()
+		if _, err := s.Scan([]byte(c.doc)); err != nil || len(s.Locs) != 1 {
+			t.Fatalf("%s: %v %+v", c.doc, err, s.Locs)
+		}
+		if l := s.Locs[0]; l.Choice != c.choice || l.Tool != c.tool {
+			t.Errorf("%s: choice=%d tool=%d, want %d/%d", c.doc, l.Choice, l.Tool, c.choice, c.tool)
+		}
+	}
+}
+
+func TestLocatorReportsFinishReason(t *testing.T) {
+	s := newStreamScanner()
+	if _, err := s.Scan([]byte(`{"choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}`)); err != nil || len(s.Locs) != 1 || s.Locs[0].Kind != LocFinish || s.Locs[0].Choice != 1 {
+		t.Fatalf("%v %+v", err, s.Locs)
+	}
+	for _, doc := range []string{`{"choices":[{"delta":{},"finish_reason":null}]}`, `{"choices":[{"delta":{}}]}`} {
+		if _, err := s.Scan([]byte(doc)); err != nil || len(s.Locs) != 0 {
+			t.Fatalf("%s: a null/absent finish_reason is not a finish: %+v", doc, s.Locs)
+		}
+	}
+}

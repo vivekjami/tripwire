@@ -424,3 +424,20 @@ func TestEveryDetectorClassIsInTheTaxonomy(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltInDefaultPolicy(t *testing.T) {
+	s, ps := DefaultSnapshot(tax(t))
+	if s == nil || len(ps.Errors()) > 0 {
+		t.Fatalf("%v", ps)
+	}
+	for _, c := range []detect.Class{detect.PCIPAN, detect.FINIBAN, detect.GOVUSSSN, detect.SecretAWSAccessKey, detect.SecretPrivateKey, detect.SecretJWT} {
+		for _, dir := range []Direction{ToModel, FromModel, FromTool} {
+			if d := s.Decide(Input{Class: c, Conf: 95, Direction: dir, Agent: agent()}); d.Action != Redact {
+				t.Errorf("%s %s at confidence 95: %+v", c, dir, d)
+			}
+		}
+		if d := s.Decide(Input{Class: c, Conf: 60, Direction: FromModel, Agent: agent()}); d.Action != Allow || d.WouldHave != Redact || d.WouldMode != Monitor {
+			t.Errorf("%s at confidence 60 must be monitor-only: %+v", c, d)
+		}
+	}
+}

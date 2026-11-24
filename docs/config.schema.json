@@ -9,6 +9,18 @@
           "admin": {
             "type": "boolean"
           },
+          "clearances": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "type": "string"
           },
@@ -38,6 +50,12 @@
           },
           "tenant": {
             "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -139,6 +157,27 @@
         },
         "pepper_file": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "inspect": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_bytes": {
+          "type": "integer"
+        },
+        "enabled": {},
+        "event_mode": {
+          "type": "string"
+        },
+        "max_hold": {
+          "description": "Go duration, e.g. 5s",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+          "type": "string"
+        },
+        "max_matches": {
+          "type": "integer"
         }
       },
       "type": "object"
@@ -277,6 +316,18 @@
     "node_id": {
       "type": "integer"
     },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "public_key_file": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "routes": {
       "items": {
         "additionalProperties": false,
@@ -316,6 +367,9 @@
           },
           "retries": {
             "type": "integer"
+          },
+          "tier": {
+            "type": "string"
           },
           "timeout": {
             "description": "Go duration, e.g. 5s",

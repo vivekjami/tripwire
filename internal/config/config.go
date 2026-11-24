@@ -30,6 +30,8 @@ type Config struct {
 	Upstreams map[string]Upstream `yaml:"upstreams"`
 	Routes    []Route             `yaml:"routes"`
 	Lineage   Lineage             `yaml:"lineage"`
+	Policy    Policy              `yaml:"policy"`
+	Inspect   Inspect             `yaml:"inspect"`
 	NodeID    int                 `yaml:"node_id"` // 0-1023: the node bits of event ids
 	Auth      Auth                `yaml:"auth"`
 	Agents    []Agent             `yaml:"agents"`
@@ -81,8 +83,28 @@ type Upstream struct {
 	CredentialFile string        `yaml:"credential_file"` // file holding the upstream bearer token; never the agent's
 	Timeout        time.Duration `yaml:"timeout"`         // non-stream request deadline (default 60s)
 	H2C            bool          `yaml:"h2c"`             // speak cleartext HTTP/2 to an http:// upstream
+	Tier           string        `yaml:"tier"`            // trust tier of this destination: internal | external (default) | third_party
 	Retries        int           `yaml:"retries"`         // retries (0-3) of requests that provably never reached the upstream; 0 = none
 }
+
+// Policy locates the policy file. An empty file means the built-in default
+// policy (redact strict-tier classes at confidence >= 85).
+type Policy struct {
+	File          string `yaml:"file"`
+	PublicKeyFile string `yaml:"public_key_file"` // ed25519 public key (raw 32 bytes or hex); when set, <file>.sig must verify
+}
+
+// Inspect configures inspection of request and response text.
+type Inspect struct {
+	Enabled    *bool         `yaml:"enabled"`     // default true; false forwards without inspection (Phase 1 behaviour)
+	EventMode  string        `yaml:"event_mode"`  // empty-delta (default) | elide | coalesce
+	MaxHold    time.Duration `yaml:"max_hold"`    // a held candidate older than this is resolved as-is (default 250ms)
+	MaxMatches int           `yaml:"max_matches"` // detections per request before it is refused (default 4096)
+	CacheBytes int64         `yaml:"cache_bytes"` // message-detection cache budget (default 64MiB; 0 disables)
+}
+
+// On reports whether inspection is enabled.
+func (i Inspect) On() bool { return i.Enabled == nil || *i.Enabled }
 
 // Lineage configures the request-event pipeline (ARCHITECTURE §10.7).
 type Lineage struct {
@@ -150,10 +172,17 @@ type APIKey struct {
 
 // Agent scopes one agent.
 type Agent struct {
-	ID     string      `yaml:"id"`
-	Tenant string      `yaml:"tenant"`
-	Models []string    `yaml:"models"` // glob list; empty = no models allowed
-	Admin  bool        `yaml:"admin"`  // may read Server-Timing stage timings
+	ID     string   `yaml:"id"`
+	Tenant string   `yaml:"tenant"`
+	Models []string `yaml:"models"` // glob list; empty = no models allowed
+	Admin  bool     `yaml:"admin"`  // may read Server-Timing stage timings
+	Groups []string `yaml:"groups"` // policy predicate: agent.group
+	// Clearances lists class patterns (e.g. "PCI.*") this agent is cleared to handle;
+	// policy rules can match agents that lack clearance for a span's class.
+	Clearances []string `yaml:"clearances"`
+	// Tools restricts which function/tool names the model may call for this agent
+	// (glob list). Empty = no restriction beyond the tools declared in the request.
+	Tools  []string    `yaml:"tools"`
 	Limits AgentLimits `yaml:"limits"`
 }
 
@@ -175,6 +204,7 @@ func Defaults() Config {
 			BodyBytes: 8 << 20, ResponseBytes: 16 << 20, DecompressRatio: 20, EventBytes: 1 << 20, StreamBytes: 64 << 20, StreamDuration: 10 * time.Minute, StreamIdle: 120 * time.Second, WriteDeadline: 10 * time.Second, DrainTimeout: 30 * time.Second,
 			GlobalInflight: 60000,
 		},
+		Inspect: Inspect{EventMode: "empty-delta", MaxHold: 250 * time.Millisecond, MaxMatches: 4096, CacheBytes: 64 << 20},
 		Lineage: Lineage{Sink: "null", RingSize: 1 << 16, BatchRows: 50000, FlushInterval: 750 * time.Millisecond, Writers: 2},
 	}
 }
@@ -349,6 +379,14 @@ func (c *Config) validate(root *yaml.Node) Errors {
 	if c.Lineage.RingSize < 2 || c.Lineage.BatchRows < 1 || c.Lineage.FlushInterval <= 0 || c.Lineage.Writers < 1 {
 		add("lineage", "ring_size >= 2, batch_rows >= 1, flush_interval > 0, writers >= 1", "lineage")
 	}
+	switch c.Inspect.EventMode {
+	case "empty-delta", "elide", "coalesce":
+	default:
+		add("inspect.event_mode", "must be empty-delta, elide or coalesce", "inspect", "event_mode")
+	}
+	if c.Inspect.MaxHold <= 0 || c.Inspect.MaxMatches <= 0 || c.Inspect.CacheBytes < 0 {
+		add("inspect", "max_hold and max_matches must be > 0, cache_bytes >= 0", "inspect")
+	}
 	if c.NodeID < 0 || c.NodeID > 1023 {
 		add("node_id", "must be 0-1023", "node_id")
 	}
@@ -372,6 +410,9 @@ func (c *Config) validate(root *yaml.Node) Errors {
 		}
 		if u.Timeout < 0 {
 			add("upstreams."+n+".timeout", "must be >= 0", "upstreams", n, "timeout")
+		}
+		if u.Tier != "" && u.Tier != "internal" && u.Tier != "external" && u.Tier != "third_party" {
+			add("upstreams."+n+".tier", "must be internal, external or third_party", "upstreams", n, "tier")
 		}
 		if u.Retries < 0 || u.Retries > 3 {
 			add("upstreams."+n+".retries", "must be 0-3", "upstreams", n, "retries")
