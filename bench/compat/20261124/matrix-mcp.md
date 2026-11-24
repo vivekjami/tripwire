@@ -1,4 +1,4 @@
-# MCP conformance via the official Python SDK (mcp 2.3.0), 2026-11-24T10:35:03Z, commit 7f1f522
+# MCP conformance via the official Python SDK (mcp 2.3.0), 2026-11-24T11:37:07Z, commit 192d5cc
 
 | revision | result | negotiated |
 |---|---|---|

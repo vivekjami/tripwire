@@ -1,4 +1,4 @@
-# SDK compatibility with redaction active, 2026-11-24T10:43:12Z, commit 8c61439, openai-python 3.58.0
+# SDK compatibility with redaction active, 2026-11-24T11:37:00Z, commit 192d5cc, openai-python 3.58.0
 
 | event mode | case | result |
 |---|---|---|
