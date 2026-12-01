@@ -19,6 +19,6 @@ run() { # pkg target duration
 ( run detect FuzzDetectVsReference "$SHORT"; run inspect FuzzChatInspector "$SHORT"; run inspect FuzzResponsesInspector "$SHORT" ) &
 ( run inspect FuzzChatSurrogateSplits "$SHORT"; run mcp FuzzMCPJSONRPC "$SHORT"; run mcp FuzzMCPHeaderBody "$SHORT" ) &
 ( run policy FuzzPolicyParse "$SHORT"; run validate FuzzValidatorsVsReference "$SHORT"; run validate FuzzValidatorsNeverPanic "$SHORT" ) &
-( run detect FuzzForceResolveNeverLeaks "$SHORT" ) &
+( run detect FuzzForceResolveNeverLeaks "$SHORT"; run inspect FuzzDocInspect "$SHORT" ) &
 wait
 cat "$OUT/summary.txt"

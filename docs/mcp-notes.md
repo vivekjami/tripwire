@@ -17,11 +17,18 @@
 9. Both: servers MUST validate `Origin` (403 if present and invalid); `Accept` must list both `application/json` and `text/event-stream`; the final JSON-RPC response SHOULD terminate an SSE stream and closing the stream is cancellation.
 10. Authorization: RFC 8707 resource indicators and audience validation; servers MUST NOT pass through the client's token (2025-11-25 "Access Token Privilege Restriction"; 2026-07-28 "MUST NOT accept or transit any other tokens").
 
+## `2025-11-25` GET stream and resumption (verified 2026-12-01 against basic/transports)
+- GET needs `Accept: text/event-stream`; the server returns that content type or 405. It MAY send requests and notifications; it MUST NOT send a response unless resuming a stream.
+- Resumption is always GET + `Last-Event-ID`, also for POST-initiated streams; ids MUST be unique within a session (or per client without sessions); the server MUST NOT replay another stream's messages.
+- A server MAY close the connection before the response (polling) after sending an event id; it SHOULD send `retry`. Disconnection is not cancellation. A server SHOULD prime with an id and empty data.
+- Session: the client MUST send `MCP-Session-Id` on all later requests; 400 if required and missing, 404 if terminated; DELETE terminates (server MAY answer 405).
+- Not stated by the spec: replay retention, default retry, the answer to an unknown `Last-Event-ID`.
+
 ## Revisions targeted (strings as in ARCHITECTURE §0)
 | Revision | Shape | Implemented in twmock / twload |
 |---|---|---|
 | `2026-07-28` | Stateless: no protocol sessions, no `Mcp-Session-Id`, no `initialize`, no SSE resumability, no GET stream; **`Mcp-Method` / `Mcp-Name` required on Streamable-HTTP POSTs and must mirror the body** | header/body equality enforced by the mock (HTTP 400, code −32001); `twload --mcp-mismatch-frac` sends contradicting `Mcp-Name` to test that a *gateway* rejects too |
-| `2025-11-25` | `initialize` → `Mcp-Session-Id`; resumability via `Last-Event-ID` | session table in the mock; `twload` does one `initialize` per run; resumption **not** modelled yet (Phase 2, F-24) |
+| `2025-11-25` | `initialize` → `Mcp-Session-Id`; resumability via `Last-Event-ID` | session table in the mock; `twload` does one `initialize` per run; resumption is exercised against the official SDK's server (`scripts/compat-mcp-ref.sh`), not by the mock |
 | `2024-11-05` | HTTP+SSE, deprecated | not supported (non-goal) |
 
 Version selection: `MCP-Protocol-Version` request header; the mock defaults to `2025-11-25` when absent (`--mcp-default-version`).
