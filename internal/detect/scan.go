@@ -73,6 +73,13 @@ func (sc *scanner) skipSkips(j int) int {
 
 func isAlnumTok(t *tok) bool { return t.kind == kDigit || t.kind == kLetter }
 
+// KeywordOnly reports a detection that exists only because a keyword stands in the window
+// before it (a CVV or expiry; an SSN or routing number promoted by its keyword).
+func (d Detection) KeywordOnly() bool {
+	return d.Class == PCICVV || d.Class == PCIExpiry ||
+		(d.Class == GOVUSSSN && d.Conf == confSSNKw) || (d.Class == FINUSRouting && d.Conf == confABAKw)
+}
+
 // scanTokens examines text (the not-yet-decided bytes) by tokenizing all of it.
 // scan (below) calls it only on windows that can contain a candidate. ring holds the original bytes
 // that precede text (for keyword context), prevAlnum says whether the last

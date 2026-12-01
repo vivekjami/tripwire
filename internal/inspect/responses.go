@@ -39,6 +39,9 @@ var responsesDeltaTypes = map[string]respFamily{
 	"response.code_interpreter_call_code.delta": famArgs,
 }
 
+// binaryEvents carry base64 audio or image data, not text.
+var binaryEvents = map[string]bool{"response.audio.delta": true, "response.output_audio.delta": true, "response.image_generation_call.partial_image": true}
+
 var responsesTerminal = map[string]bool{"response.completed": true, "response.failed": true, "response.incomplete": true, "error": true}
 
 type respKey struct {
@@ -174,7 +177,7 @@ func (r *ResponsesInspector) Event(data []byte, _ []jsonscan.Loc, emit Emit) Ver
 			return r.stop(v)
 		}
 	}
-	v := r.inspectWhole(data, emit)
+	v := r.inspectWhole(data, binaryEvents[h.typ], emit)
 	if v.Blocked {
 		return r.stop(v)
 	}
@@ -288,11 +291,13 @@ func (r *ResponsesInspector) flushFor(h respHeader, emit Emit) Verdict {
 }
 
 // inspectWhole scans every string of an event and rewrites it in place.
-func (r *ResponsesInspector) inspectWhole(data []byte, emit Emit) Verdict {
+func (r *ResponsesInspector) inspectWhole(data []byte, binary bool, emit Emit) Verdict {
 	if _, err := r.dsc.ScanAll(data); err != nil {
 		return Verdict{Blocked: true, Reason: ReasonBadEvent}
 	}
-	res := r.doc.Inspect(data, r.dsc.Locs, r.docP)
+	params := r.docP
+	params.SkipBase64 = binary
+	res := r.doc.Inspect(data, r.dsc.Locs, params)
 	r.stats.Detections += res.Stats.Detections
 	r.stats.Redactions += res.Stats.Redactions
 	r.stats.Blocks += res.Stats.Blocks

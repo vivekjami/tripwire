@@ -87,25 +87,18 @@ func redactLikeProduction(text []byte) (out []byte, classes map[Class]bool) {
 	return append(out, text[cur:]...), classes
 }
 
-// keywordOnly reports detections that exist only because a keyword stands within the 64-byte
-// window before them. Redaction changes the length of the text between a keyword and a number,
-// so these (and only these) can appear on a rescan; AMD-035.
-func keywordOnly(d Detection) bool {
-	return d.Class == PCICVV || d.Class == PCIExpiry ||
-		(d.Class == GOVUSSSN && d.Conf == confSSNKw) || (d.Class == FINUSRouting && d.Conf == confABAKw)
-}
-
 // Idempotence: scanning already-redacted output yields no new detection of a class that was
-// redacted. (A client resends the redacted text on its next turn.) The one stated exception is a
-// keyword-only detection whose keyword the redaction moved into range: over-redaction, never a
-// value left in clear.
+// redacted. (A client resends the redacted text on its next turn.) The one stated exception
+// (AMD-035) is a keyword-only detection whose keyword the redaction moved into range, because
+// redaction changes the length of the text between them: over-redaction, never a value left in
+// clear.
 func TestPropertyRedactionIsIdempotent(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		text := []byte(genText(t, "text"))
 		out, classes := redactLikeProduction(text)
 		var d Detector
 		for _, x := range d.Detect(out) {
-			if x.Conf >= 50 && classes[x.Class] && !keywordOnly(x) {
+			if x.Conf >= 50 && classes[x.Class] && !x.KeywordOnly() {
 				t.Fatalf("text %q\n redacted %q\n re-detected %v %q (conf %d)", text, out, x.Class, out[x.Start:x.End], x.Conf)
 			}
 		}
@@ -139,7 +132,7 @@ func TestRedactionLabelIsNotKeywordContext(t *testing.T) {
 		"[REDACTED:FIN.US_ROUTING] 021000021", "x [REDACTED:PCI.CVV]" + strings.Repeat(" ", 55) + "737",
 	} {
 		for _, x := range d.Detect([]byte(s)) {
-			if keywordOnly(x) {
+			if x.KeywordOnly() {
 				t.Errorf("%q: the label acted as a keyword for %v %q", s, x.Class, s[x.Start:x.End])
 			}
 		}

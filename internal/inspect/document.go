@@ -22,6 +22,9 @@ type DocParams struct {
 	Cache      *Cache // nil disables caching
 	Decider    detect.Decider
 	MaxMatches int
+	// SkipBase64 skips every purely base64 string, whatever its length: for events the protocol
+	// defines as carrying binary data (audio and partial-image deltas).
+	SkipBase64 bool
 }
 
 // DocResult is the outcome of inspecting a whole document.
@@ -72,6 +75,9 @@ func (d *Doc) Inspect(doc []byte, locs []jsonscan.Loc, p DocParams) DocResult {
 			}
 			text = d.dbuf
 		}
+		if binaryPayload(text) || (p.SkipBase64 && allBase64(text)) {
+			continue // not text: see opaque.go
+		}
 		kind := DocText
 		if l.Tool == 1 {
 			kind = DocArgs
@@ -82,6 +88,9 @@ func (d *Doc) Inspect(doc []byte, locs []jsonscan.Loc, p DocParams) DocResult {
 		}
 		var offsReady bool
 		for _, x := range dets {
+			if x.KeywordOnly() && inOpaqueRun(text, x.Start, x.End) {
+				continue
+			}
 			res.Stats.Detections++
 			if p.MaxMatches > 0 && res.Stats.Detections > p.MaxMatches {
 				res.Verdict = Verdict{Blocked: true, Reason: ReasonTooManyMatches}
