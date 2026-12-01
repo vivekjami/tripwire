@@ -426,7 +426,7 @@ func (a *mcpAPI) authorize(ag *auth.Agent, server string, m *mcp.Message) (reaso
 		if !ag.MCPToolAllowed(server + "/" + n) {
 			return "scope", false
 		}
-		if a.pins.Changed(server, n) {
+		if a.s.cfg.MCP.PinMode != "alert" && a.pins.Changed(server, n) {
 			return "pin_changed", false
 		}
 	case "prompts/get":
@@ -617,11 +617,14 @@ func (c *mcpReply) filterTools(data []byte) ([]byte, error) {
 		changed, _ := a.pins.Observe(c.server, t)
 		if changed {
 			a.m.pins.Inc()
-			a.log.Warn("mcp: tool definition changed since it was pinned", "server", c.server, "tool", name)
-		} else {
+			a.log.Warn("mcp: tool definition changed since it was pinned", "server", c.server, "tool", name,
+				"changed", strings.Join(a.pins.Diff(c.server, name), ","), "mode", a.s.cfg.MCP.PinMode, "request_id", RequestIDFrom(c.r.Context()))
+		}
+		withheld := changed && a.s.cfg.MCP.PinMode != "alert"
+		if !withheld {
 			a.setDecl(c.server, name, mcp.ParamHeaders(t))
 		}
-		if changed || name == "" || !c.ag.MCPToolAllowed(c.server+"/"+name) {
+		if withheld || name == "" || !c.ag.MCPToolAllowed(c.server+"/"+name) {
 			removed++
 			continue
 		}

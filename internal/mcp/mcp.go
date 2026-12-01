@@ -563,27 +563,56 @@ type Pins struct {
 	mu      sync.Mutex
 	pins    map[string]string // "server/tool" -> hex sha256 of the canonical definition
 	changed map[string]bool
-	dirty   bool
+	// fields holds, for pins first seen by this process, a hash per top-level member of the
+	// definition, so an alert can say WHAT changed. Pins loaded from a file have none.
+	fields map[string]map[string]string
+	diff   map[string][]string
+	dirty  bool
 }
 
 // NewPins returns an empty store, or one seeded from saved.
 func NewPins(saved map[string]string) *Pins {
-	p := &Pins{pins: map[string]string{}, changed: map[string]bool{}}
+	p := &Pins{pins: map[string]string{}, changed: map[string]bool{}, fields: map[string]map[string]string{}, diff: map[string][]string{}}
 	for k, v := range saved {
 		p.pins[k] = v
 	}
 	return p
 }
 
+// pinnedDefinition returns the canonical form of everything in a tool definition that a model
+// or a client acts on: name, title, description, schemas, annotations and any other member
+// EXCEPT _meta, which servers may fill with per-response data. It also returns a hash per member.
+func pinnedDefinition(tool json.RawMessage) (sum string, fields map[string]string, err error) {
+	top, err := topLevel(bytes.TrimSpace(tool))
+	if err != nil {
+		return "", nil, err
+	}
+	delete(top, "_meta")
+	fields = make(map[string]string, len(top))
+	for k, v := range top {
+		c, err := Canonical(v)
+		if err != nil {
+			return "", nil, err
+		}
+		top[k] = c
+		h := sha256.Sum256(c)
+		fields[k] = hex.EncodeToString(h[:8])
+	}
+	canon, err := marshalSorted(top)
+	if err != nil {
+		return "", nil, err
+	}
+	h := sha256.Sum256(canon)
+	return hex.EncodeToString(h[:]), fields, nil
+}
+
 // Observe records a tool definition and reports (changed, firstSeen).
 func (p *Pins) Observe(server string, tool json.RawMessage) (changed, first bool) {
 	name := ToolName(tool)
-	canon, err := Canonical(tool)
+	h, fields, err := pinnedDefinition(tool)
 	if name == "" || err != nil {
 		return true, false // a tool we cannot even name or canonicalise is not trusted
 	}
-	sum := sha256.Sum256(canon)
-	h := hex.EncodeToString(sum[:])
 	key := server + "/" + name
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -591,14 +620,48 @@ func (p *Pins) Observe(server string, tool json.RawMessage) (changed, first bool
 	switch {
 	case !ok:
 		p.pins[key] = h
+		p.fields[key] = fields
 		p.dirty = true
 		return false, true
 	case old == h:
+		if p.fields[key] == nil {
+			p.fields[key] = fields // a pin loaded from a file, seen unchanged: now diffable
+		}
 		delete(p.changed, key)
+		delete(p.diff, key)
 		return false, false
 	}
 	p.changed[key] = true
+	p.diff[key] = differing(p.fields[key], fields)
 	return true, false
+}
+
+// differing names the members added, removed or modified between two definitions.
+func differing(was, is map[string]string) []string {
+	if was == nil {
+		return nil // the pinned definition is not in memory: only its hash is known
+	}
+	var out []string
+	for k, v := range is {
+		if was[k] != v {
+			out = append(out, k)
+		}
+	}
+	for k := range was {
+		if _, ok := is[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Diff names the members of a changed tool definition that differ from the pin (nil when the
+// tool is unchanged or the pinned definition is only known by its hash).
+func (p *Pins) Diff(server, tool string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.diff[server+"/"+tool]
 }
 
 // Changed reports whether the tool's current definition differs from its pin.

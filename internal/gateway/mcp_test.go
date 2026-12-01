@@ -631,3 +631,51 @@ func TestMCPSensitiveMemberNameIsBlocked(t *testing.T) {
 		t.Fatalf("the refusal echoes the value: %s", got.body)
 	}
 }
+
+func TestMCPPinAlertModeReportsButDoesNotWithhold(t *testing.T) {
+	r, _ := mcpRig(t, mock.Config{Hostile: true, HostileAfter: 1}, []string{"crm/*"}, func(c *config.Config) { c.MCP.PinMode = "alert" })
+	mcpDo(t, r, "POST", "crm", listBody, s2026("tools/list", ""))
+	second := mcpDo(t, r, "POST", "crm", listBody, s2026("tools/list", ""))
+	if !strings.Contains(second.body, `"get_customer"`) {
+		t.Fatalf("alert mode must keep the tool listed: %s", second.body)
+	}
+	if got := mcpDo(t, r, "POST", "crm", callBody("get_customer", `{}`), s2026("tools/call", "get_customer")); got.code != 200 {
+		t.Fatalf("alert mode must keep the tool callable: %d %s", got.code, got.body)
+	}
+	resp, err := http.Get(r.admURL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	m, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(m), "tw_mcp_pin_changes_total 0\n") {
+		t.Fatal("the change was not counted")
+	}
+}
+
+// Lookalike names are different names: scope is exact on the bytes of the body's name.
+func TestMCPScopeLookalikeWhitespaceAndCase(t *testing.T) {
+	r, rec := mcpRig(t, mock.Config{}, []string{"crm/echo"}, nil)
+	if got := mcpDo(t, r, "POST", "crm", callBody("echo", `{}`), s2026("tools/call", "echo")); got.code != 200 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	hits := rec.hits.Load()
+	for _, name := range []string{
+		"Echo", "ECHO", "echo ", " echo", "echo\t", "echo\n", "echo\u0000", "echo​", "ec​ho", "еcho", "echο", "ｅcho",
+		"echo/", "echo/../send_email", "../echo", "echo2", "ech", "", "echo*", "*",
+	} {
+		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": map[string]any{},
+			"_meta": map[string]string{"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}})
+		got := mcpDo(t, r, "POST", "crm", string(body), s2026("tools/call", encodeHeaderValue(name)))
+		if got.code == 200 {
+			t.Errorf("name %q was accepted as echo", name)
+		}
+	}
+	// the header may not smuggle an allowed name over a refused body, or the reverse
+	if got := mcpDo(t, r, "POST", "crm", callBody("send_email", `{}`), s2026("tools/call", "echo")); got.code != 400 {
+		t.Errorf("allowed header, refused body: %d", got.code)
+	}
+	if rec.hits.Load() != hits {
+		t.Errorf("%d refused requests reached the server", rec.hits.Load()-hits)
+	}
+}

@@ -111,6 +111,9 @@ type MCP struct {
 	// PinFile persists tool-definition pins (JSON object "server/tool" -> sha256). Without it,
 	// pins live in memory and a restart re-trusts whatever the server then advertises.
 	PinFile string `yaml:"pin_file"`
+	// PinMode says what a changed tool definition does: block (default: the tool is withheld from
+	// tools/list and calls to it are refused) or alert (it is reported and stays usable).
+	PinMode string `yaml:"pin_mode"`
 	// SessionTTL is the idle lifetime of a gateway-tracked Mcp-Session-Id (2025-11-25); MaxSessions caps the table.
 	SessionTTL  time.Duration `yaml:"session_ttl"`
 	MaxSessions int           `yaml:"max_sessions"`
@@ -239,7 +242,7 @@ func Defaults() Config {
 			BodyBytes: 8 << 20, ResponseBytes: 16 << 20, DecompressRatio: 20, EventBytes: 1 << 20, StreamBytes: 64 << 20, StreamDuration: 10 * time.Minute, StreamIdle: 120 * time.Second, WriteDeadline: 10 * time.Second, DrainTimeout: 30 * time.Second,
 			GlobalInflight: 60000,
 		},
-		MCP:     MCP{SessionTTL: time.Hour, MaxSessions: 100_000},
+		MCP:     MCP{PinMode: "block", SessionTTL: time.Hour, MaxSessions: 100_000},
 		Inspect: Inspect{HostedMCP: "block", EventMode: "empty-delta", MaxHold: 250 * time.Millisecond, MaxMatches: 4096, CacheBytes: 64 << 20},
 		Lineage: Lineage{Sink: "null", RingSize: 1 << 16, BatchRows: 50000, FlushInterval: 750 * time.Millisecond, Writers: 2},
 	}
@@ -459,6 +462,9 @@ func (c *Config) validate(root *yaml.Node) Errors {
 		if u.H2C && !strings.HasPrefix(u.URL, "http://") {
 			add("upstreams."+n+".h2c", "h2c requires an http:// URL (https negotiates h2 via ALPN)", "upstreams", n, "h2c")
 		}
+	}
+	if c.MCP.PinMode != "block" && c.MCP.PinMode != "alert" {
+		add("mcp.pin_mode", "must be block or alert", "mcp", "pin_mode")
 	}
 	if c.MCP.SessionTTL <= 0 {
 		add("mcp.session_ttl", "must be > 0", "mcp", "session_ttl")

@@ -344,3 +344,36 @@ func FuzzMCPHeaderBody(f *testing.F) {
 		}
 	})
 }
+
+func TestPinsSayWhatChangedAndIgnoreMeta(t *testing.T) {
+	p := NewPins(nil)
+	def := func(desc, ann, meta string) json.RawMessage {
+		return json.RawMessage(`{"name":"t","description":"` + desc + `","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":` + ann + `},"_meta":{"at":"` + meta + `"}}`)
+	}
+	p.Observe("s", def("a", "true", "1"))
+	if ch, _ := p.Observe("s", def("a", "true", "2")); ch {
+		t.Fatal("_meta may differ per response: it is not part of the definition")
+	}
+	if ch, _ := p.Observe("s", def("b", "false", "2")); !ch {
+		t.Fatal("change not detected")
+	}
+	if got := strings.Join(p.Diff("s", "t"), ","); got != "annotations,description" {
+		t.Fatalf("diff %q", got)
+	}
+	p.Observe("s", def("a", "true", "3"))
+	if p.Changed("s", "t") || p.Diff("s", "t") != nil {
+		t.Fatal("back to the pinned definition")
+	}
+	saved, _ := NewPinsSnapshot(p)
+	q := NewPins(saved)
+	if ch, _ := q.Observe("s", def("zzz", "true", "1")); !ch || q.Diff("s", "t") != nil {
+		t.Fatal("a pin known only by hash still detects the change, without a diff")
+	}
+}
+
+func NewPinsSnapshot(p *Pins) (map[string]string, bool) {
+	p.mu.Lock()
+	p.dirty = true
+	p.mu.Unlock()
+	return p.Snapshot()
+}
