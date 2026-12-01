@@ -145,7 +145,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 	sc := m.scPool.Get().(*jsonscan.Scanner)
 	defer m.scPool.Put(sc)
 
-	p := &pump{a: a, m: m, w: w, rc: http.NewResponseController(w), dec: dec, sc: sc, rs: rs, lim: lim, body: body,
+	p := &pump{h2: r.ProtoMajor >= 2, a: a, m: m, w: w, rc: http.NewResponseController(w), dec: dec, sc: sc, rs: rs, lim: lim, body: body,
 		start: start, first: true, ctx: ctx, reqCtx: r.Context()}
 	var polVer uint32
 	if in := a.s.insp; in.on {
@@ -262,6 +262,7 @@ type pump struct {
 	insp      inspect.StreamInspector
 	cur       sse.Event    // the event being processed (see emitter)
 	emitV     inspect.Emit // the pump's single Emit callback
+	h2        bool         // see commit
 	responses bool         // the Responses protocol: no [DONE]; a terminal event ends the stream
 	rec       *decisionLog
 	mu        sync.Mutex // serializes the loop and the max-hold timer
@@ -306,6 +307,13 @@ func (p *pump) write(b []byte) error {
 func (p *pump) commit() error {
 	p.dirty = false
 	err := p.rc.Flush()
+	if p.h2 {
+		// On HTTP/2 an armed write deadline resets the stream when it expires even if nothing is
+		// being written, so a model that pauses between two events would lose its stream. The
+		// deadline has done its job once the flush returned: disarm it until the next write.
+		_ = p.rc.SetWriteDeadline(time.Time{})
+		p.deadline = time.Time{}
+	}
 	now := time.Now()
 	for i := 0; i < p.nPend; i++ {
 		held := now.Sub(p.pendRecv[i])
