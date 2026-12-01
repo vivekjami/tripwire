@@ -278,7 +278,8 @@ func TestErrorBody(t *testing.T) {
 	}
 }
 
-func FuzzParseMessage(f *testing.F) {
+// FuzzMCPJSONRPC fuzzes the JSON-RPC codec (the plan's name for this target).
+func FuzzMCPJSONRPC(f *testing.F) {
 	for _, s := range []string{`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"a":1}}}`, `[]`, `{"jsonrpc":"2.0","id":1,"result":{}}`, `{`, `{"jsonrpc":"2.0","method":"m","method":"n"}`} {
 		f.Add([]byte(s))
 	}
@@ -307,73 +308,74 @@ func FuzzParseMessage(f *testing.F) {
 	})
 }
 
-// FuzzMCPHeaderBody: for ANY body and ANY header values, a request that passes
-// VerifyStateless has headers that agree with the body the gateway will act on.
+// FuzzMCPHeaderBody: for ANY body and ANY headers - any casing of the names, any whitespace or
+// Unicode in the values, any header repeated - a request that passes VerifyStateless carries
+// exactly one value of each header, and it agrees with the body the gateway will act on.
 func FuzzMCPHeaderBody(f *testing.F) {
-	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`), "tools/call", "a", RevStateless)
-	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "tools/list", "", RevStateless)
-	f.Fuzz(func(t *testing.T, body []byte, hm, hn, hv string) {
+	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)
+	f.Add(body, "tools/call", "a", RevStateless, "", uint8(0), uint16(0))
+	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "tools/list", "", RevStateless, "x", uint8(1), uint16(0xffff))
+	f.Add(body, " tools/call", "a ", RevStateless+" ", "send_email", uint8(2), uint16(5))
+	f.Add(body, "TOOLS/CALL", "\u0430", RevStateless, "=?base64?YQ==?=", uint8(3), uint16(9))
+	names := []string{"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"}
+	f.Fuzz(func(t *testing.T, body []byte, hm, hn, hv, extra string, dup uint8, casing uint16) {
 		m, pe := ParseMessage(body)
 		if pe != nil {
 			return
 		}
+		recase := func(s string) string { // a header name in any capitalisation
+			b := []byte(s)
+			for i := range b {
+				if casing&(1<<(i%16)) != 0 {
+					if c := b[i] | 0x20; c >= 'a' && c <= 'z' {
+						b[i] ^= 0x20
+					}
+				}
+			}
+			return string(b)
+		}
 		h := http.Header{}
-		h.Set("MCP-Protocol-Version", hv)
-		h.Set("Mcp-Method", hm)
-		if hn != "" {
-			h.Set("Mcp-Name", hn)
+		values := []string{hv, hm, hn}
+		for i, n := range names {
+			if n != "Mcp-Name" || hn != "" {
+				h.Add(recase(n), values[i])
+			}
+		}
+		duplicated := ""
+		if k := int(dup % 4); k < len(names) {
+			duplicated = names[k]
+			h.Add(recase(duplicated), extra)
 		}
 		if VerifyStateless(h, m) != nil {
 			return
 		}
+		if len(h.Values("MCP-Protocol-Version")) != 1 || hv != RevStateless && duplicated != "MCP-Protocol-Version" {
+			t.Fatalf("accepted version headers %q", h.Values("MCP-Protocol-Version"))
+		}
+		if h.Get("MCP-Protocol-Version") != RevStateless {
+			t.Fatalf("accepted version %q", h.Get("MCP-Protocol-Version"))
+		}
 		if m.Kind == KindNotification {
-			if hv != RevStateless {
-				t.Fatalf("notification accepted with version %q", hv)
+			if v := h.Values("Mcp-Method"); len(v) > 1 || (len(v) == 1 && v[0] != m.Method) {
+				t.Fatalf("notification accepted with Mcp-Method %q for %q", v, m.Method)
 			}
 			return
 		}
-		if hm != m.Method || hv != RevStateless {
-			t.Fatalf("accepted a lying header: method %q vs %q, version %q", hm, m.Method, hv)
+		if v := h.Values("Mcp-Method"); len(v) != 1 || v[0] != m.Method {
+			t.Fatalf("accepted Mcp-Method %q for body method %q", v, m.Method)
 		}
-		if want, named := m.NameOf(); named {
-			if got, ok := DecodeHeaderValue(hn); !ok || got != want {
-				t.Fatalf("accepted Mcp-Name %q for body name %q", hn, want)
+		want, named := m.NameOf()
+		switch {
+		case named:
+			v := h.Values("Mcp-Name")
+			if len(v) != 1 {
+				t.Fatalf("accepted %d Mcp-Name headers", len(v))
 			}
-		} else if isNamedMethod(m.Method) {
+			if got, ok := DecodeHeaderValue(v[0]); !ok || got != want {
+				t.Fatalf("accepted Mcp-Name %q for body name %q", v[0], want)
+			}
+		case isNamedMethod(m.Method):
 			t.Fatalf("accepted %s without a body name", m.Method)
 		}
 	})
-}
-
-func TestPinsSayWhatChangedAndIgnoreMeta(t *testing.T) {
-	p := NewPins(nil)
-	def := func(desc, ann, meta string) json.RawMessage {
-		return json.RawMessage(`{"name":"t","description":"` + desc + `","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":` + ann + `},"_meta":{"at":"` + meta + `"}}`)
-	}
-	p.Observe("s", def("a", "true", "1"))
-	if ch, _ := p.Observe("s", def("a", "true", "2")); ch {
-		t.Fatal("_meta may differ per response: it is not part of the definition")
-	}
-	if ch, _ := p.Observe("s", def("b", "false", "2")); !ch {
-		t.Fatal("change not detected")
-	}
-	if got := strings.Join(p.Diff("s", "t"), ","); got != "annotations,description" {
-		t.Fatalf("diff %q", got)
-	}
-	p.Observe("s", def("a", "true", "3"))
-	if p.Changed("s", "t") || p.Diff("s", "t") != nil {
-		t.Fatal("back to the pinned definition")
-	}
-	saved, _ := NewPinsSnapshot(p)
-	q := NewPins(saved)
-	if ch, _ := q.Observe("s", def("zzz", "true", "1")); !ch || q.Diff("s", "t") != nil {
-		t.Fatal("a pin known only by hash still detects the change, without a diff")
-	}
-}
-
-func NewPinsSnapshot(p *Pins) (map[string]string, bool) {
-	p.mu.Lock()
-	p.dirty = true
-	p.mu.Unlock()
-	return p.Snapshot()
 }

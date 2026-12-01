@@ -17,7 +17,7 @@ run() { # pkg target duration
 }
 ( run detect FuzzStreamScanner "$LONG" ) &
 ( run detect FuzzDetectVsReference "$SHORT"; run inspect FuzzChatInspector "$SHORT"; run inspect FuzzResponsesInspector "$SHORT" ) &
-( run inspect FuzzChatSurrogateSplits "$SHORT"; run mcp FuzzParseMessage "$SHORT"; run mcp FuzzMCPHeaderBody "$SHORT" ) &
+( run inspect FuzzChatSurrogateSplits "$SHORT"; run mcp FuzzMCPJSONRPC "$SHORT"; run mcp FuzzMCPHeaderBody "$SHORT" ) &
 ( run policy FuzzPolicyParse "$SHORT"; run validate FuzzValidatorsVsReference "$SHORT"; run validate FuzzValidatorsNeverPanic "$SHORT" ) &
 ( run detect FuzzForceResolveNeverLeaks "$SHORT" ) &
 wait
