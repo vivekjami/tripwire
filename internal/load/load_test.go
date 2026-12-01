@@ -93,8 +93,15 @@ func TestPassThroughLeaksEveryInjectedSpan(t *testing.T) {
 		if g.Altered != 0 || g.ParseErrors != 0 || g.Incomplete != 0 || g.MissingGT != 0 {
 			t.Errorf("%s: benign alteration/parse/incomplete/missing must be 0: %+v", chunk, g)
 		}
-		if s.EventDelay.Count == 0 || s.EventDelay.P50 > 20_000 {
+		if s.EventDelay.Count == 0 {
 			t.Errorf("%s: event delay join broken: %+v", chunk, s.EventDelay)
+		}
+		if s.EventDelay.P50 > 20_000 { // a timer-bound threshold: meaningless under -race on a loaded host
+			if relaxed {
+				t.Logf("%s: event delay p50 %dµs exceeds 20ms (relaxed)", chunk, s.EventDelay.P50)
+			} else {
+				t.Errorf("%s: event delay implausibly high: %+v", chunk, s.EventDelay)
+			}
 		}
 		if len(s.Errors) != 0 {
 			t.Errorf("%s: errors %v", chunk, s.Errors)
