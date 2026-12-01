@@ -122,3 +122,58 @@ func FuzzDocInspect(f *testing.F) {
 		}
 	})
 }
+
+// A member name may add keyword evidence but must never hide the value that follows it.
+func TestHostileMemberNameCannotHideItsValue(t *testing.T) {
+	allowKeys := func(d detect.Detection) detect.Decision {
+		if d.Class == detect.SecretPrivateKey {
+			return detect.Decision{Action: detect.Pass}
+		}
+		return detect.Decision{Action: detect.Redact, Style: detect.StyleLabel}
+	}
+	doc := []byte(`{"-----BEGIN PRIVATE KEY-----":"card 4111111111111111","eyJhbGciOiJIUzI1NiJ9.":"4111111111111111","sk-ant-":"5555555555554444"}`)
+	var sc jsonscan.Scanner
+	sc.Init(jsonscan.DefaultLimits())
+	root, err := sc.ScanAll(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d Doc
+	res := d.Inspect(doc, sc.Locs, DocParams{Decider: decideFunc(allowKeys), Leaves: AppendLeaves(nil, doc, root)})
+	out, _ := jsonscan.Splice(nil, doc, res.Edits)
+	if strings.Contains(string(out), "4111111111111111") || strings.Contains(string(out), "5555555555554444") {
+		t.Fatalf("a value survived behind a hostile member name: %s", out)
+	}
+}
+
+type decideFunc func(detect.Detection) detect.Decision
+
+func (f decideFunc) Decide(d detect.Detection) detect.Decision { return f(d) }
+
+// Walking nested application data costs one pass whatever the depth.
+func TestLeavesCostDoesNotGrowWithDepth(t *testing.T) {
+	payload := `"` + strings.Repeat("x", 1<<20) + `"`
+	deep := []byte(strings.Repeat(`{"a":`, 60) + payload + strings.Repeat(`}`, 60))
+	flat := []byte(`{"a":` + payload + `}`)
+	cost := func(doc []byte) float64 {
+		var sc jsonscan.Scanner
+		sc.Init(jsonscan.DefaultLimits())
+		root, err := sc.ScanAll(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dst []Leaf
+		r := testing.Benchmark(func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				dst = AppendLeaves(dst[:0], doc, root)
+			}
+		})
+		return float64(r.NsPerOp())
+	}
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	if d, f := cost(deep), cost(flat); d > 5*f {
+		t.Fatalf("60 levels cost %.1fx one level", d/f)
+	}
+}
