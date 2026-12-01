@@ -21,6 +21,9 @@
             },
             "type": "array"
           },
+          "hosted_mcp": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },

@@ -220,8 +220,10 @@ type Agent struct {
 	Tools []string `yaml:"tools"`
 	// MCPTools is the agent's MCP scope: globs over "server/tool". Unlike Tools, an empty
 	// list means NO MCP tool is reachable (default deny).
-	MCPTools []string    `yaml:"mcp_tools"`
-	Limits   AgentLimits `yaml:"limits"`
+	MCPTools []string `yaml:"mcp_tools"`
+	// HostedMCP overrides inspect.hosted_mcp for this agent: block or allow ("" = inherit).
+	HostedMCP string      `yaml:"hosted_mcp"`
+	Limits    AgentLimits `yaml:"limits"`
 }
 
 // AgentLimits are per-agent rate and concurrency limits.
@@ -517,6 +519,9 @@ func (c *Config) validate(root *yaml.Node) Errors {
 			add(p+".id", fmt.Sprintf("duplicate agent id %q", a.ID), "agents", i, "id")
 		}
 		seen[a.ID] = true
+		if a.HostedMCP != "" && a.HostedMCP != "block" && a.HostedMCP != "allow" {
+			add(p+".hosted_mcp", "must be block, allow or empty (inherit inspect.hosted_mcp)", "agents", i, "hosted_mcp")
+		}
 		if a.Tenant == "" {
 			add(p+".tenant", "must be set", "agents", i, "tenant")
 		}

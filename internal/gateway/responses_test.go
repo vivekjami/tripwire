@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vivekjami/tripwire/internal/config"
 )
 
 func respPost(t *testing.T, r *rig, body string) *http.Response {
@@ -104,5 +106,30 @@ func TestResponsesRequestIsRedactedBeforeEgress(t *testing.T) {
 	_, path, got := rec.snapshot()
 	if path != "/v1/responses" || strings.Contains(string(got), "4111") || !strings.Contains(string(got), "[REDACTED:PCI.PAN]") {
 		t.Fatalf("path %q body %s", path, got)
+	}
+}
+
+func TestResponsesHostedMCPPolicyIsPerAgent(t *testing.T) {
+	body := `{"model":"gpt-4o","input":"x","tools":[{"type":"mcp","server_label":"s","server_url":"https://example.invalid/mcp"}]}`
+	for _, c := range []struct {
+		name, global, agent string
+		want                int
+	}{
+		{"inherit block", "block", "", 403}, {"inherit allow", "allow", "", 200},
+		{"agent allows", "block", "allow", 200}, {"agent blocks", "allow", "block", 403},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			up := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","output":[]}`)
+			})
+			r, rec := startAPI(t, up, func(cfg *config.Config) { cfg.Inspect.HostedMCP, cfg.Agents[0].HostedMCP = c.global, c.agent })
+			resp := respPost(t, r, body)
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != c.want || (c.want == 403) != (rec.hits.Load() == 0) {
+				t.Fatalf("status %d (want %d), upstream hits %d", resp.StatusCode, c.want, rec.hits.Load())
+			}
+		})
 	}
 }

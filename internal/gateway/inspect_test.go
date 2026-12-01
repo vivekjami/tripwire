@@ -412,3 +412,12 @@ func toolEvent(choice, tool int, name, args string, withID bool) []byte {
 	}
 	return []byte(fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":%d,"delta":{"tool_calls":[{%s"index":%d,"function":{%s}}]},"finish_reason":null}]}`, choice, id, tool, fn))
 }
+
+// writeFileAndReload replaces the policy file and asks the running server to reload it.
+func writeFileAndReload(t *testing.T, r *rig, path, content string) error {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return err
+	}
+	return r.s.insp.loadPolicy()
+}

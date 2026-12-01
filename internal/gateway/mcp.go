@@ -38,7 +38,7 @@ type mcpMetrics struct {
 
 var mcpRevisions = []string{mcp.RevStateless, mcp.RevLegacy}
 var mcpOutcomes = []string{"ok", "refused", "blocked", "upstream_error"}
-var mcpReasons = []string{"method_not_allowed", "origin", "accept", "content_type", "encoding", "protocol", "revision", "header_mismatch", "method", "scope", "pin_changed", "policy", "unknown_server", "bad_upstream_response", "upstream_auth", "session"}
+var mcpReasons = []string{"method_not_allowed", "origin", "accept", "content_type", "encoding", "protocol", "revision", "header_mismatch", "method", "scope", "pin_changed", "policy", "unknown_server", "bad_upstream_response", "upstream_auth", "session", "stream_cap"}
 
 func newMCPMetrics(reg prometheus.Registerer) *mcpMetrics {
 	m := &mcpMetrics{
@@ -174,15 +174,17 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, "", http.StatusNotFound, nil, mcp.CodeInvalidRequest, "unknown MCP server", "unknown_server")
 		return
 	}
-	if r.Method != http.MethodPost {
-		// 2026-07-28 has no GET stream; for 2025-11-25 resumption (GET + Last-Event-ID) the
-		// gateway is POST-only (docs/AMENDMENTS AMD-026): a client may not resume through it.
-		w.Header().Set("Allow", http.MethodPost)
-		a.refuse(w, r, "", http.StatusMethodNotAllowed, nil, mcp.CodeInvalidRequest, "POST only", "method_not_allowed")
-		return
-	}
 	if o := r.Header.Values("Origin"); len(o) > 0 && (len(o) != 1 || !a.origins[o[0]]) {
 		a.refuse(w, r, "", http.StatusForbidden, nil, mcp.CodeInvalidRequest, "Origin not allowed", "origin")
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+	case http.MethodGet: // 2025-11-25 only: the server-to-client stream, and resumption
+		a.listen(w, r, ag, name, up)
+		return
+	default:
+		a.notAllowed(w, r)
 		return
 	}
 	rev, pe := mcp.Revision(r.Header)
@@ -495,7 +497,8 @@ func (a *mcpAPI) forward(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 		}
 	}
 	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	rc := &mcpReply{a: a, w: w, r: r, ag: ag, server: server, rev: rev, req: msg, status: resp.StatusCode, hdr: resp.Header}
+	rc := &mcpReply{a: a, w: w, r: r, ag: ag, server: server, rev: rev, req: msg, status: resp.StatusCode, hdr: resp.Header,
+		session: extra.Get("Mcp-Session-Id")}
 	switch mt {
 	case "application/json":
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, lim.ResponseBytes+1))
@@ -534,6 +537,10 @@ type mcpReply struct {
 	req    *mcp.Message
 	status int
 	hdr    http.Header
+
+	session string // the Mcp-Session-Id of a 2025-11-25 request ("" if none)
+	listen  bool   // a GET stream: the server speaks first and no single request is being answered
+	resumed bool   // ... opened with Last-Event-ID, so replayed responses may arrive
 }
 
 // process inspects and (if needed) rewrites one JSON-RPC message from the server.
@@ -545,10 +552,14 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 		return nil, false, true
 	}
 	isResp := msg.Kind == mcp.KindResponse
-	if isResp && !bytes.Equal(msg.ID, c.req.ID) {
+	switch {
+	case isResp && !c.listen && !bytes.Equal(msg.ID, c.req.ID):
 		return nil, false, true // a response that answers some other request
+	case isResp && c.listen && !c.resumed:
+		return nil, false, true // "the server MUST NOT send a response on the stream unless resuming"
 	}
-	if isResp && c.req.Method == "tools/list" {
+	// A tool list is filtered wherever it appears, including one replayed on a resumed stream.
+	if isResp && (c.req.Method == "tools/list" || (c.listen && listsTools(data, a.lim))) {
 		if filtered, err := c.filterTools(data); err == nil {
 			data = filtered
 		} else {
@@ -679,7 +690,8 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 	}
 	started := false
 	var total int64
-	answered := false // the final JSON-RPC response of this request was relayed
+	answered := false  // the final JSON-RPC response of this request was relayed
+	resumable := false // the server numbers its events and the client holds a session: it can come back with GET
 	write := func(b []byte) bool {
 		if !started {
 			c.w.WriteHeader(http.StatusOK)
@@ -689,7 +701,11 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 		if _, err := c.w.Write(b); err != nil {
 			return false
 		}
-		return rcn.Flush() == nil
+		err := rcn.Flush()
+		// A tool may be silent for longer than the write deadline: it bounds a write, not the wait
+		// for the next event (on HTTP/2 an armed deadline resets an idle stream).
+		_ = rcn.SetWriteDeadline(time.Time{})
+		return err == nil
 	}
 	end := func(outcome string, blocked bool) {
 		if blocked {
@@ -698,34 +714,58 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 		a.m.requests.WithLabelValues(c.rev, outcome).Inc()
 		cancel()
 	}
+	if c.listen { // the client is waiting for the stream to open, not for a first event
+		c.w.WriteHeader(http.StatusOK)
+		started = true
+		_ = rcn.Flush()
+	}
+	// fail ends the exchange because the upstream stream broke. Held state does not exist: every
+	// event is one whole message, a partial one is never forwarded, and a redelivered one is
+	// inspected again from scratch (F-24).
+	fail := func(msg string) {
+		switch {
+		case c.listen || resumable:
+			// Closing without a response is not an error in 2025-11-25: the client resumes with
+			// GET and Last-Event-ID. Inventing a response here would make it stop waiting.
+			if !started {
+				c.w.WriteHeader(http.StatusOK)
+			}
+		case !started:
+			a.fail(c.w, c.req.ID, http.StatusBadGateway, msg, "bad_upstream_response")
+		default:
+			write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, msg)))
+		}
+	}
 	for {
 		ev, err := dec.Next()
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				if !answered { // a stream that ends without the response would leave the client waiting
-					end("upstream_error", false)
-					if !started {
-						a.fail(c.w, c.req.ID, http.StatusBadGateway, "upstream ended the stream without a response", "bad_upstream_response")
-					} else {
-						write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "upstream ended the stream without a response")))
-					}
-					return
-				}
+			switch {
+			case errors.Is(err, io.EOF) && (answered || c.listen):
 				end("ok", false)
-				return
-			}
-			end("upstream_error", false)
-			if !started {
-				a.fail(c.w, c.req.ID, http.StatusBadGateway, "upstream stream failed", "bad_upstream_response")
-			} else {
-				write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "upstream stream failed")))
+			case errors.Is(err, io.EOF):
+				if resumable {
+					end("ok", false) // the server's polling pattern: close, and let the client reconnect
+				} else {
+					end("upstream_error", false)
+				}
+				fail("upstream ended the stream without a response")
+			case ctx.Err() != nil && c.listen:
+				end("ok", false) // our own deadline or drain, or the client went away
+			default:
+				end("upstream_error", false)
+				fail("upstream stream failed")
 			}
 			return
+		}
+		if len(ev.ID) > 0 && c.rev == mcp.RevLegacy && c.session != "" {
+			resumable = true
 		}
 		total += int64(len(ev.Raw))
 		if total > lim.StreamBytes {
 			end("upstream_error", false)
-			write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "stream too large")))
+			if !c.listen {
+				write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "stream too large")))
+			}
 			return
 		}
 		if !ev.HasData {
@@ -746,14 +786,30 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 		switch {
 		case bad:
 			end("upstream_error", false)
-			write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "upstream sent an invalid or mismatched JSON-RPC message")))
+			if !c.listen {
+				write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeInvalidRequest, "upstream sent an invalid or mismatched JSON-RPC message")))
+			}
 			return
+		case blocked && c.listen:
+			// One blocked message does not close the listening channel. The client gets the event
+			// id (so a resumption does not replay it) and, if it was waiting for this response,
+			// an error in its place; a server request or notification is dropped.
+			a.m.refusals.WithLabelValues("policy").Inc()
+			var body []byte
+			if m, pe := mcp.ParseMessage(ev.Data); pe == nil && m.Kind == mcp.KindResponse {
+				body = mcp.ErrorBody(m.ID, mcp.CodeBlocked, "blocked by policy")
+			}
+			if !write(replaceEventData(nil, ev, body)) {
+				end("ok", false)
+				return
+			}
+			continue
 		case blocked:
 			end("blocked", true)
 			write(sse.AppendEvent(nil, "", mcp.ErrorBody(c.req.ID, mcp.CodeBlocked, "blocked by policy")))
 			return
 		}
-		if m, pe := mcp.ParseMessage(out); pe == nil && m.Kind == mcp.KindResponse && bytes.Equal(m.ID, c.req.ID) {
+		if m, pe := mcp.ParseMessage(out); !c.listen && pe == nil && m.Kind == mcp.KindResponse && bytes.Equal(m.ID, c.req.ID) {
 			answered = true
 		}
 		if bytes.Equal(out, ev.Data) {
@@ -767,14 +823,9 @@ func (c *mcpReply) stream(ctx context.Context, cancel context.CancelFunc, body i
 			}
 			continue
 		}
-		var b []byte
-		if len(ev.ID) > 0 {
-			b = append(append(append(b, "id: "...), ev.ID...), '\n')
-		}
-		if !write(sse.AppendEvent(b, string(ev.Type), out)) || answered {
+		if !write(replaceEventData(nil, ev, out)) || answered {
 			end("ok", false)
 			return
 		}
-		_ = ctx
 	}
 }

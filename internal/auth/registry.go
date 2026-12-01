@@ -22,6 +22,7 @@ type Agent struct {
 	Clearances []string // class patterns this agent is cleared for
 	Tools      []Glob   // allowed model tool names; empty = unrestricted
 	MCPTools   []Glob   // allowed "server/tool" names on the MCP surface; empty = none
+	HostedMCP  string   // "block" | "allow" | "" (the gateway-wide inspect.hosted_mcp applies)
 	Admin      bool     // may read Server-Timing
 	MaxBody    int64    // 0 = use the global body limit
 
@@ -155,6 +156,7 @@ func Build(cfg *config.Config, pepper []byte, prev *Registry) (*Registry, error)
 		for _, m := range ac.Models {
 			a.Models = append(a.Models, CompileGlob(m))
 		}
+		a.HostedMCP = ac.HostedMCP
 		for _, t := range ac.MCPTools {
 			a.MCPTools = append(a.MCPTools, CompileGlob(t))
 		}

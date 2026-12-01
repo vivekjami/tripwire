@@ -25,6 +25,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,8 @@ type Server struct {
 	ids      *lineage.IDGen
 	ready    atomic.Bool
 	draining atomic.Bool
+	drainCh  chan struct{} // closed when draining starts: ends streams that would otherwise never finish
+	drainOne sync.Once
 }
 
 type metrics struct {
@@ -128,7 +131,7 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 	if opt.Metrics == nil {
 		opt.Metrics = obs.NewRegistry()
 	}
-	s := &Server{cfg: cfg, opt: opt, log: opt.Log, m: newMetrics(opt.Metrics), inflight: auth.NewGate(cfg.Limits.GlobalInflight)}
+	s := &Server{cfg: cfg, opt: opt, log: opt.Log, m: newMetrics(opt.Metrics), inflight: auth.NewGate(cfg.Limits.GlobalInflight), drainCh: make(chan struct{})}
 	s.mcpm = newMCPMetrics(opt.Metrics)
 	if opt.Routes == nil {
 		var chat http.Handler = http.HandlerFunc(notImplemented)
@@ -281,6 +284,7 @@ func (s *Server) Serve(ctx context.Context, data, admin net.Listener) error {
 	// Drain: fail readiness first so load balancers stop sending, then let
 	// in-flight requests (including streams) finish within drain_timeout.
 	s.draining.Store(true)
+	s.drainOne.Do(func() { close(s.drainCh) })
 	s.log.Info("draining", "dur_ms", l.DrainTimeout.Milliseconds())
 	dctx, cancel := context.WithTimeout(context.Background(), l.DrainTimeout)
 	defer cancel()

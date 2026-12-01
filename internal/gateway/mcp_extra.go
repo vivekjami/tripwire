@@ -76,6 +76,13 @@ func (s *mcpSessions) Owned(server, id, agent string) bool {
 	return true
 }
 
+// Remove forgets a session the server has said no longer exists.
+func (s *mcpSessions) Remove(server, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, sessKey{server, id})
+}
+
 func (s *mcpSessions) Len() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.m) }
 
 // evictLocked drops expired sessions, then the least recently used ones, until there is room.

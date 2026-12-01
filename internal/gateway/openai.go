@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vivekjami/tripwire/internal/auth"
+	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/obs"
@@ -221,7 +222,7 @@ func (a *chatAPI) serve(w http.ResponseWriter, r *http.Request, pr proto) {
 			writeErr(w, http.StatusBadRequest, "invalid_request_error", "blocked", "request blocked by policy")
 			return
 		}
-	} else if a.s.cfg.Inspect.HostedMCP == "block" && openai.HostedMCP(req.Doc) {
+	} else if hostedMCPPolicy(a.s.cfg, ag) == "block" && openai.HostedMCP(req.Doc) {
 		// The provider would call that MCP server itself: the call, its arguments and its
 		// results would never cross the gateway. Refuse rather than silently lose inspection.
 		a.s.insp.blocks.WithLabelValues("request", inspect.ReasonHostedMCP.String()).Inc()
@@ -265,6 +266,14 @@ func (a *chatAPI) serve(w http.ResponseWriter, r *http.Request, pr proto) {
 		return
 	}
 	a.forwardJSON(w, r, up, req, pr)
+}
+
+// hostedMCPPolicy is the agent's own setting, else the gateway's.
+func hostedMCPPolicy(c *config.Config, a *auth.Agent) string {
+	if a.HostedMCP != "" {
+		return a.HostedMCP
+	}
+	return c.Inspect.HostedMCP
 }
 
 func classOf(code int) string { return strconv.Itoa(code/100) + "xx" }

@@ -38,7 +38,7 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |
 | tw_policy_reload_total | counter | result (ok, error) | policy load attempts (a failed one keeps the last good policy) |
 | tw_mcp_requests_total | counter | revision (2026-07-28, 2025-11-25), outcome (ok, refused, blocked, upstream_error) | MCP requests by protocol revision and outcome |
-| tw_mcp_refusals_total | counter | reason (method_not_allowed, origin, accept, content_type, encoding, protocol, revision, header_mismatch, method, scope, pin_changed, policy, unknown_server, bad_upstream_response, upstream_auth, session) | MCP requests refused before or instead of forwarding |
+| tw_mcp_refusals_total | counter | reason (method_not_allowed, origin, accept, content_type, encoding, protocol, revision, header_mismatch, method, scope, pin_changed, policy, unknown_server, bad_upstream_response, upstream_auth, session, stream_cap) | MCP requests refused before or instead of forwarding |
 | tw_mcp_pin_changes_total | counter | | tool definitions that differ from their pin (possible rug pull) |
 | tw_mcp_tools_filtered_total | counter | | tools removed from tools/list results (out of scope or pin changed) |
 
