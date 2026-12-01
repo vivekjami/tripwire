@@ -1,0 +1,10 @@
+    property_test.go:56: [rapid] OK, passed 100000 tests (3.493764615s)
+--- PASS: TestPropertyChunkInvariance (3.49s)
+    property_test.go:96: [rapid] OK, passed 100000 tests (3.147374919s)
+--- PASS: TestPropertyRedactionIsIdempotent (3.15s)
+    property_test.go:111: [rapid] OK, passed 100000 tests (2.996174628s)
+--- PASS: TestPropertyRepeatedRedactionConverges (3.00s)
+    property_test.go:153: [rapid] OK, passed 100000 tests (4.899466826s)
+--- PASS: TestPropertyIrrelevantContextNeverRemovesADetection (4.90s)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/detect	14.542s

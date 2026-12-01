@@ -1,4 +1,4 @@
-# MCP against an independent server: official Python SDK 2.3.0 as client AND server, 2026-12-01T09:52:56Z, commit 4226da9
+# MCP against an independent server: official Python SDK 2.3.0 as client AND server, 2026-12-01T10:41:26Z, commit 6b5f6f5
 
 | revision | case | result |
 |---|---|---|

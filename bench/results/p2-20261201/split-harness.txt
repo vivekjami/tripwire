@@ -1,0 +1,21 @@
+    force_test.go:104: 9579 (golden, cut) pairs: output identical with and without a timer firing at the cut, except 57 over-redactions of lookalikes
+--- PASS: TestForceResolveIsTransparentAtEveryCutOfEveryGolden (0.02s)
+    harness_test.go:207: 275 golden strings; detections by class: map[PCI.PAN:98 PCI.CVV:19 PCI.EXPIRY:11 FIN.IBAN:21 FIN.US_ROUTING:10 GOV.US_SSN:11 GOV.IN_AADHAAR:20 SECRET.AWS_ACCESS_KEY:21 SECRET.GITHUB_TOKEN:10 SECRET.SLACK:10 SECRET.STRIPE:10 SECRET.GOOG
+--- PASS: TestGoldenCountAndCoverage (0.00s)
+    harness_test.go:222: 10798 two-way splits checked
+--- PASS: TestChunkInvarianceEveryTwoWaySplit (0.06s)
+    harness_test.go:243: 191875 three-way splits checked
+--- PASS: TestChunkInvarianceThreeWaySplits (0.96s)
+--- PASS: TestChunkInvarianceByteAtATime (0.00s)
+    harness_test.go:275: seed 20261124 (replay with TW_SPLIT_SEED=20261124)
+--- PASS: TestChunkInvarianceRandomSplits (1.25s)
+--- PASS: TestOverlappingNumbersLeaveNoResidue (0.00s)
+--- PASS: TestAdjacentValuesAreAllFound (0.00s)
+--- PASS: TestStateIsASmallValue (0.00s)
+    scanner_test.go:117: 10798 (golden, cut) pairs resumed from a saved state in a new scanner
+--- PASS: TestScannerResumesFromSavedStateAtEveryCut (0.04s)
+ok  	github.com/vivekjami/tripwire/internal/detect	2.347s
+seed 1: ok  	github.com/vivekjami/tripwire/internal/detect	1.220s
+seed 99: ok  	github.com/vivekjami/tripwire/internal/detect	1.210s
+seed 31337: ok  	github.com/vivekjami/tripwire/internal/detect	1.259s
+seed 424242: ok  	github.com/vivekjami/tripwire/internal/detect	1.223s

@@ -1,0 +1,14 @@
+    eval_test.go:51: chat: 100000 streams (2194/s), 239216 injected values map[FIN.IBAN:26545 GOV.IN_AADHAAR:26341 GOV.US_SSN:26318 PCI.PAN:26656 SECRET.AWS_ACCESS_KEY:26947 SECRET.GITHUB_TOKEN:26656 SECRET.GOOGLE_API:26708 SECRET.SLACK:26553 SECRET.STRIPE:26492], leaked 0, altered 0, failed map[], by chunking map[adversarial:20
+    eval_test.go:51: responses: 100000 streams (1877/s), 239216 injected values map[FIN.IBAN:26545 GOV.IN_AADHAAR:26341 GOV.US_SSN:26318 PCI.PAN:26656 SECRET.AWS_ACCESS_KEY:26947 SECRET.GITHUB_TOKEN:26656 SECRET.GOOGLE_API:26708 SECRET.SLACK:26553 SECRET.STRIPE:26492], leaked 0, altered 0, failed map[], by chunking map[adversari
+--- PASS: TestEvalZeroLeakZeroAlteration (98.86s)
+    --- PASS: TestEvalZeroLeakZeroAlteration/chat (45.59s)
+    --- PASS: TestEvalZeroLeakZeroAlteration/responses (53.27s)
+    eval_test.go:116: control: 483 of 483 injected values leaked with inspection off (expected)
+--- PASS: TestEvalReportsLeaksWhenInspectionIsOff (0.11s)
+    eval_test.go:147: mcp 2026-07-28: 100000 calls, 120495 injected values map[FIN.IBAN:13031 GOV.IN_AADHAAR:13399 GOV.US_SSN:13375 PCI.PAN:13443 SECRET.AWS_ACCESS_KEY:13485 SECRET.GITHUB_TOKEN:13483 SECRET.GOOGLE_API:13685 SECRET.SLACK:13437 SECRET.STRIPE:13157], leaked 0, altered 0, failed map[]
+    eval_test.go:147: mcp 2025-11-25: 100000 calls, 120495 injected values map[FIN.IBAN:13031 GOV.IN_AADHAAR:13399 GOV.US_SSN:13375 PCI.PAN:13443 SECRET.AWS_ACCESS_KEY:13485 SECRET.GITHUB_TOKEN:13483 SECRET.GOOGLE_API:13685 SECRET.SLACK:13437 SECRET.STRIPE:13157], leaked 0, altered 0, failed map[]
+--- PASS: TestEvalMCPZeroLeakZeroAlteration (23.90s)
+    --- PASS: TestEvalMCPZeroLeakZeroAlteration/2026-07-28 (12.33s)
+    --- PASS: TestEvalMCPZeroLeakZeroAlteration/2025-11-25 (11.57s)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/gateway	122.905s

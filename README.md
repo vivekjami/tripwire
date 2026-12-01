@@ -9,7 +9,7 @@
 | **Latency contract** | ≤ 10 ms added at p99 (hard SLO), ≤ 5 ms target at the headline load (single-digit-ms p99), **while streaming** |
 | **Throughput contract** | 20 K requests/s with streaming responses on a 3-VM rig (workload defined in [§6](#6-performance-contract-and-how-it-is-proven)) |
 | **Lineage** | Value-level provenance graph in ClickHouse, 1 M lineage events/s ingest |
-| **Status** | Phase 0 complete on a synthetic rig (shape-only). Phase 1 (core proxy, streaming plumbing, authentication, lineage skeleton) implemented and tested; ClickHouse probe and TypeScript SDK check open. **Phase 2 (streaming inspection, policy v0, MCP on both revisions, Responses API) implemented and tested** (see [docs/phases/P2.md](docs/phases/P2.md) for the exit-criteria table and what is not met); all performance numbers are shape-only (virtualised host); cascade stages above T1 are Phase 3. Every `[measured]` below is a placeholder that is filled by `make bench` from raw result files, never by hand. |
+| **Status** | Phase 0 complete on a synthetic rig (shape-only). Phase 1 (core proxy, streaming plumbing, authentication, lineage skeleton) implemented and tested; ClickHouse probe and TypeScript SDK check open. **Phase 2 (streaming inspection, policy v0, MCP on both revisions, Responses API) implemented and tested; not closed: no rig measurements, TypeScript SDK not run** (exit-criteria table in [docs/phases/P2.md](docs/phases/P2.md)); all performance numbers are shape-only (virtualised host); cascade stages above T1 are Phase 3. Every `[measured]` below is a placeholder that is filled by `make bench` from raw result files, never by hand. |
 | **Companion docs** | [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) · (generated per repo) `DESIGN.md`, `BENCHMARKS.md`, `FAILURES.md` |
 
 ---
@@ -134,7 +134,7 @@ flowchart LR
 >
 > **Works today** (see [docs/phases/P0.md](docs/phases/P0.md)):
 > `make test` · `make lint` · `make vuln` · `make fuzz-smoke` · `make selfcheck-laptop` · `make bench-quick` (single-box, shape-only) · `make build` (`twmock`, `twnull`, `twload`, `twfit`) · `make rig-up/rig-down` (bring-your-own hosts; see [deploy/rig](deploy/rig/README.md)).
-> **Also works** (Phase 1-2): `tripwire -config <file>` (gateway), `tripwire genkey`, `tweval stream` (ground-truth leak/alteration run), `scripts/compat.sh`, `scripts/compat-p2.sh`, `scripts/compat-mcp.sh`, `scripts/fuzz-long-p2.sh`; MCP setup in [docs/mcp-gateway.md](docs/mcp-gateway.md).
+> **Also works** (Phase 1-2): `tripwire -config <file>` (gateway), `tripwire genkey`, `tweval stream` (ground-truth leak/alteration run), `scripts/compat.sh`, `scripts/compat-p2.sh`, `scripts/compat-mcp.sh`, `scripts/compat-mcp-ref.sh`, `scripts/fuzz-long-p2.sh`; MCP setup in [docs/mcp-gateway.md](docs/mcp-gateway.md).
 > **Not yet:** `twctl`, `twclf`, `make dev-up` end-to-end (compose file is unvalidated), `make eval/bench/repro/failures`.
 
 ```bash

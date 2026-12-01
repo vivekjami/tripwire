@@ -1,0 +1,21 @@
+    latency_test.go:107: 20000 requests at 5000 req/s offered, inspection on: gateway-added p50=50µs p99=128µs p99.9=539µs max=4429µs (budget p99 <= 3000µs)
+--- PASS: TestRequestPathAddedLatency (4.07s)
+    latency_test.go:107: 20000 requests at 5000 req/s offered, inspection on: gateway-added p50=53µs p99=143µs p99.9=638µs max=2292µs (budget p99 <= 3000µs)
+--- PASS: TestRequestPathAddedLatency (6.07s)
+    latency_test.go:107: 20000 requests at 5000 req/s offered, inspection on: gateway-added p50=52µs p99=145µs p99.9=559µs max=3297µs (budget p99 <= 3000µs)
+--- PASS: TestRequestPathAddedLatency (6.08s)
+    latency_test.go:159: 1500 streams x ~64 events (170408 events observed) at 300 streams/s, inspection on, prose only: per-event added p50<=20µs p99<=80µs p99.9<=320µs (bucket upper bounds); per-stream mean p99=29µs; text hold max=0µs (budget p99 <= 2000µs excluding hold-back)
+--- PASS: TestStreamPerEventAddedLatency (5.51s)
+    latency_test.go:159: 1500 streams x ~64 events (170408 events observed) at 300 streams/s, inspection on, prose only: per-event added p50<=20µs p99<=80µs p99.9<=320µs (bucket upper bounds); per-stream mean p99=24µs; text hold max=0µs (budget p99 <= 2000µs excluding hold-back)
+--- PASS: TestStreamPerEventAddedLatency (5.50s)
+    latency_test.go:159: 1500 streams x ~64 events (170408 events observed) at 300 streams/s, inspection on, prose only: per-event added p50<=20µs p99<=80µs p99.9<=320µs (bucket upper bounds); per-stream mean p99=24µs; text hold max=0µs (budget p99 <= 2000µs excluding hold-back)
+--- PASS: TestStreamPerEventAddedLatency (5.50s)
+    holdback_test.go:69: prose streams (60): longest text hold p99=0µs max=0µs
+    holdback_test.go:70: PAN streams (60, upstream gap 5ms): longest text hold p50=20484µs p99=36299µs max=36299µs
+--- PASS: TestHoldbackOnProseIsZeroAndCandidatesAreMeasured (3.04s)
+--- PASS: TestStreamPassthroughAllocsPerEvent (0.30s)
+    pump_test.go:93: read chunk   145B: 127 allocs for 20k events, 64 for 120k -> -0.0006 allocs/event (marginal)
+    pump_test.go:93: read chunk  1160B: 44 allocs for 20k events, 43 for 120k -> -0.0000 allocs/event (marginal)
+    pump_test.go:93: read chunk  4096B: 39 allocs for 20k events, 21 for 120k -> -0.0002 allocs/event (marginal)
+--- PASS: TestPumpPerEventPathDoesNotAllocate (0.41s)
+    alloc_test.go:72: allocations per streamed event (whole process, gateway + the two net/http sockets): 0.126

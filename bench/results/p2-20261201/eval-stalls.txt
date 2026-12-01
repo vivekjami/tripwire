@@ -1,0 +1,7 @@
+    eval_test.go:192: chat with 60 ms upstream stalls and a 15 ms max-hold: 100000 streams, 269212 values, leaked 0, altered 0, failed map[]
+    eval_test.go:192: responses with 60 ms upstream stalls and a 15 ms max-hold: 100000 streams, 269212 values, leaked 0, altered 0, failed map[]
+--- PASS: TestEvalStallsNeverLeakAnything (298.20s)
+    --- PASS: TestEvalStallsNeverLeakAnything/chat (148.65s)
+    --- PASS: TestEvalStallsNeverLeakAnything/responses (149.54s)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/gateway	298.238s
