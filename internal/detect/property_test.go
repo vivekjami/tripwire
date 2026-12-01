@@ -41,7 +41,7 @@ func genText(t *rapid.T, label string) string {
 		// keywords are words: they start at a boundary (a keyword glued to the end of a value is not one)
 		" the ", " order ", " total ", "ref", " id ", " card ", " cvv ", " exp ", " ssn ", " routing ", " aadhaar ", " iban ",
 		"AKI", "AKIA", "ghp_", "sk-", "sk_live_", "xoxb-", "eyJ", "-----BEGIN ", "PRIVATE KEY-----", "-----END ",
-		"4111", "1111 ", "12", "123", "4567 ", "00", "GB82 ", "DE89", "é", "€", "😀", "４１１１", "​", "­",
+		"4111", "1111 ", "12", "123", "4567 ", "00", "GB82 ", "DE89", "é", "€", "😀", "４１１１", "\u200b", "\u00ad",
 	}
 	piece := rapid.OneOf(
 		rapid.SampledFrom(values),

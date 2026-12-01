@@ -661,7 +661,7 @@ func TestMCPScopeLookalikeWhitespaceAndCase(t *testing.T) {
 	}
 	hits := rec.hits.Load()
 	for _, name := range []string{
-		"Echo", "ECHO", "echo ", " echo", "echo\t", "echo\n", "echo\u0000", "echo​", "ec​ho", "еcho", "echο", "ｅcho",
+		"Echo", "ECHO", "echo ", " echo", "echo\t", "echo\n", "echo\u0000", "echo\u200b", "ec\u200bho", "еcho", "echο", "ｅcho",
 		"echo/", "echo/../send_email", "../echo", "echo2", "ech", "", "echo*", "*",
 	} {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": map[string]any{},
