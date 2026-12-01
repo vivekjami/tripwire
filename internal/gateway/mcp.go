@@ -74,6 +74,7 @@ type mcpAPI struct {
 
 	declMu sync.RWMutex
 	decls  map[string]map[string]string // "server/tool" -> argument -> x-mcp-header suffix
+	output map[string]map[string]bool   // server -> tools that declare an outputSchema
 }
 
 func (s *Server) newMCPAPI() (*mcpAPI, error) {
@@ -291,7 +292,7 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var rec decisionLog
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
-		dr, err := in.inspectDoc(body, snap, ag, policy.ToTool, dest, &rec, mcpAppData(body, a.lim)...)
+		dr, err := in.inspectData(body, snap, ag, policy.ToTool, dest, &rec, appData{leaves: mcpAppData(body, a.lim)})
 		if err != nil {
 			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
 			return
@@ -462,6 +463,33 @@ func (a *mcpAPI) setDecl(server, tool string, d map[string]string) {
 	a.decls[server+"/"+tool] = d
 }
 
+func (a *mcpAPI) setOutputSchema(server, tool string, has bool) {
+	a.declMu.Lock()
+	defer a.declMu.Unlock()
+	if a.output == nil {
+		a.output = map[string]map[string]bool{}
+	}
+	if a.output[server] == nil {
+		a.output[server] = map[string]bool{}
+	}
+	if has {
+		a.output[server][tool] = true
+	} else {
+		delete(a.output[server], tool)
+	}
+}
+
+// hasOutputSchema reports whether the tool declares an output schema; with tool "", whether any
+// tool of the server does.
+func (a *mcpAPI) hasOutputSchema(server, tool string) bool {
+	a.declMu.RLock()
+	defer a.declMu.RUnlock()
+	if tool == "" {
+		return len(a.output[server]) > 0
+	}
+	return a.output[server][tool]
+}
+
 func (a *mcpAPI) forward(w http.ResponseWriter, r *http.Request, ag *auth.Agent, up *upstream.Client, server, rev string, msg *mcp.Message, body []byte, extra http.Header) {
 	lim := a.s.cfg.Limits
 	timeout := up.Timeout()
@@ -587,7 +615,19 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 			dir = policy.ToUser
 		}
 	}
-	dr, err := in.inspectDoc(data, snap, c.ag, dir, dest, &rec, mcpAppData(data, a.lim)...)
+	// A tool that declares an output schema has its client validate structuredContent against
+	// it: a placeholder string where a number is declared would make the client discard the whole
+	// result (found with the official SDK). Only there does a redacted number become 0.
+	zero := false
+	switch {
+	case !isResp:
+	case c.listen:
+		zero = a.hasOutputSchema(c.server, "") // a replayed result: the tool is not known
+	case c.req.Method == "tools/call":
+		name, _ := c.req.Param("name")
+		zero = a.hasOutputSchema(c.server, name)
+	}
+	dr, err := in.inspectData(data, snap, c.ag, dir, dest, &rec, appData{leaves: mcpAppData(data, a.lim), zeroNumbers: zero})
 	if err != nil {
 		return nil, false, true
 	}
@@ -634,6 +674,7 @@ func (c *mcpReply) filterTools(data []byte) ([]byte, error) {
 		withheld := changed && a.s.cfg.MCP.PinMode != "alert"
 		if !withheld {
 			a.setDecl(c.server, name, mcp.ParamHeaders(t))
+			a.setOutputSchema(c.server, name, mcp.HasOutputSchema(t))
 		}
 		if withheld || name == "" || !c.ag.MCPToolAllowed(c.server+"/"+name) {
 			removed++

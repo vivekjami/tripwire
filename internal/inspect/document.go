@@ -28,6 +28,9 @@ type DocParams struct {
 	// Leaves, in document order, are application-data values to be inspected with their member
 	// name as context (and integers, and the names themselves): see AppendLeaves.
 	Leaves []Leaf
+	// ZeroNumbers replaces a redacted JSON number with 0 instead of a placeholder string, for
+	// documents whose declared schema requires a number there (a tool's structured output).
+	ZeroNumbers bool
 }
 
 // DocResult is the outcome of inspecting a whole document.
@@ -183,6 +186,13 @@ func (d *Doc) value(doc []byte, p DocParams, res *DocResult, it item) bool {
 					d.arena = append(d.arena[:off], q...)
 					repl = d.arena[off:]
 				}
+			}
+			if it.number && p.ZeroNumbers { // keep the declared type: the value is gone, the shape stays
+				off := len(d.arena)
+				d.arena = append(d.arena, '0')
+				d.edits = append(d.edits, jsonscan.Edit{Start: it.start, End: it.end})
+				d.rr = append(d.rr, [2]int{off, len(d.arena)})
+				return true
 			}
 			if it.number { // the whole number becomes a string holding the placeholder
 				off := len(d.arena)

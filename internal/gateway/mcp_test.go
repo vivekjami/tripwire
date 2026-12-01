@@ -679,3 +679,27 @@ func TestMCPScopeLookalikeWhitespaceAndCase(t *testing.T) {
 		t.Errorf("%d refused requests reached the server", rec.hits.Load()-hits)
 	}
 }
+
+func TestMCPRedactedNumberKeepsTheDeclaredOutputType(t *testing.T) {
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(b), `"tools/list"`) {
+			io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"typed","outputSchema":{"type":"object"}},{"name":"untyped"}]}}`)
+			return
+		}
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[],"structuredContent":{"card":4111111111111111,"n":7}}}`)
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = []string{"crm/*"}
+	})
+	mcpDo(t, r, "POST", "crm", listBody, s2026("tools/list", ""))
+	for tool, want := range map[string]string{"typed": `"card":0,"n":7`, "untyped": `"card":"[REDACTED:PCI.PAN]","n":7`} {
+		got := mcpDo(t, r, "POST", "crm", callBody(tool, `{}`), s2026("tools/call", tool))
+		if !strings.Contains(got.body, want) || strings.Contains(got.body, "4111") {
+			t.Errorf("%s: %s", tool, got.body)
+		}
+	}
+}

@@ -371,6 +371,14 @@ func ParamHeaders(tool json.RawMessage) map[string]string {
 	return out
 }
 
+// HasOutputSchema reports whether a tool definition declares an outputSchema.
+func HasOutputSchema(tool json.RawMessage) bool {
+	var t struct {
+		OutputSchema json.RawMessage `json:"outputSchema"`
+	}
+	return json.Unmarshal(tool, &t) == nil && len(t.OutputSchema) > 0 && string(t.OutputSchema) != "null"
+}
+
 // VerifyParams checks Mcp-Param-* headers of a tools/call against the declared
 // schema (decl: argument -> header suffix) and the arguments in the body. Headers
 // not declared, or whose value differs from the argument, are refused. A declared
