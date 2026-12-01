@@ -289,7 +289,7 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var rec decisionLog
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
-		dr, err := in.inspectDoc(body, snap, ag, policy.ToTool, dest, &rec)
+		dr, err := in.inspectDoc(body, snap, ag, policy.ToTool, dest, &rec, mcpAppData(body, a.lim)...)
 		if err != nil {
 			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
 			return
@@ -565,7 +565,18 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 	var rec decisionLog
 	snap := in.pol.Load()
 	dest := policy.Destination{Kind: "tool", Name: c.server, Tier: tierOf(a.servers[c.server].Tier)}
-	dr, err := in.inspectDoc(data, snap, c.ag, policy.FromTool, dest, &rec)
+	// A server's own requests (2025-11-25 sampling and elicitation) are judged by where their
+	// text is going: to a model, or in front of the user (ARCHITECTURE §4.4).
+	dir := policy.FromTool
+	if !isResp {
+		switch msg.Method {
+		case "sampling/createMessage":
+			dir = policy.ToModel
+		case "elicitation/create":
+			dir = policy.ToUser
+		}
+	}
+	dr, err := in.inspectDoc(data, snap, c.ag, dir, dest, &rec, mcpAppData(data, a.lim)...)
 	if err != nil {
 		return nil, false, true
 	}

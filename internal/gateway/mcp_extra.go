@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vivekjami/tripwire/internal/mcp"
+	"github.com/vivekjami/tripwire/internal/inspect"
+	"github.com/vivekjami/tripwire/internal/jsonscan"
 )
 
 // ---- Mcp-Session-Id ownership (2025-11-25) ----------------------------------------------
@@ -211,7 +212,36 @@ func paramHeaders(h http.Header) map[string]string {
 	return out
 }
 
-var _ = mcp.RevLegacy
+// mcpAppData lists the leaves of the application data inside an MCP message: what an agent
+// sends a tool (params.arguments, and the answers it gives a server that asked for input) and
+// what a tool returns as data (result.structuredContent, an elicitation reply's result.content).
+// There, a member name gives a value its meaning and sensitive values may be JSON numbers.
+// Everything else in the message is protocol and is inspected as strings only.
+func mcpAppData(body []byte, lim jsonscan.Limits) []inspect.Leaf {
+	root, err := jsonscan.Validate(body, lim)
+	if err != nil {
+		return nil
+	}
+	var out []inspect.Leaf
+	type sub struct{ parent, name string }
+	var spans []jsonscan.Span
+	for _, s := range []sub{{"params", "arguments"}, {"params", "inputResponses"}, {"result", "structuredContent"}, {"result", "content"}} {
+		p, ok := jsonscan.Lookup(body, root, s.parent)
+		if !ok {
+			continue
+		}
+		v, ok := jsonscan.Lookup(body, p, s.name)
+		if !ok || (s.name == "content" && v.Kind != jsonscan.Object) { // tool results carry content[] blocks: protocol, not data
+			continue
+		}
+		spans = append(spans, v)
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
+	for _, v := range spans {
+		out = inspect.AppendLeaves(out, body, v)
+	}
+	return out
+}
 
 // privatizeCache downgrades result.cacheScope "public" to "private". 2026-07-28 results of
 // list/read/discover calls may be marked cacheable by shared caches; the gateway's results are

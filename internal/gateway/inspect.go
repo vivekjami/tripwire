@@ -176,7 +176,7 @@ type docResult struct {
 }
 
 // inspectDoc scans every string of body and returns the (possibly rewritten) body.
-func (in *inspection) inspectDoc(body []byte, snap *policy.Snapshot, a *auth.Agent, dir policy.Direction, dest policy.Destination, rec *decisionLog) (docResult, error) {
+func (in *inspection) inspectDoc(body []byte, snap *policy.Snapshot, a *auth.Agent, dir policy.Direction, dest policy.Destination, rec *decisionLog, leaves ...inspect.Leaf) (docResult, error) {
 	sc := in.scans.Get().(*jsonscan.Scanner)
 	defer in.scans.Put(sc)
 	if _, err := sc.ScanAll(body); err != nil {
@@ -186,7 +186,7 @@ func (in *inspection) inspectDoc(body []byte, snap *policy.Snapshot, a *auth.Age
 	defer in.docs.Put(d)
 	res := d.Inspect(body, sc.Locs, inspect.DocParams{
 		Tenant: a.Tenant, Ver: snap.Version, Cache: in.cache, MaxMatches: in.maxMatches,
-		Decider: in.decider(snap, a, dir, dest, rec),
+		Decider: in.decider(snap, a, dir, dest, rec), Leaves: leaves,
 	})
 	in.cacheOps.WithLabelValues("hit").Add(float64(res.Hits))
 	in.cacheOps.WithLabelValues("miss").Add(float64(res.Scanned))

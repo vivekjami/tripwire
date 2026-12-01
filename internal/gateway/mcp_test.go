@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -561,5 +562,72 @@ func TestMCPStreamEndsWithTheFinalResponseEvenIfTheUpstreamKeepsItOpen(t *testin
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the gateway kept the client waiting after the final response")
+	}
+}
+
+// echoServer answers every call with a fixed result and remembers what it was sent.
+func echoServer(t *testing.T, result string, scope []string, mut func(*config.Config)) (*rig, *atomic.Value) {
+	t.Helper()
+	var seen atomic.Value
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen.Store(string(b))
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":`+result+`}`)
+	})
+	r, _ := startAPI(t, up, func(c *config.Config) {
+		u := c.Upstreams["mock"]
+		c.MCP.Servers = map[string]config.Upstream{"crm": {URL: u.URL + "/mcp", CredentialFile: u.CredentialFile, Timeout: u.Timeout}}
+		c.Agents[0].MCPTools = scope
+		if mut != nil {
+			mut(c)
+		}
+	})
+	return r, &seen
+}
+
+// A card number sent as a JSON number, or an SSN that only its member name identifies, must not
+// pass because it is not a self-describing string.
+func TestMCPApplicationDataNumbersAndNamesAreInspected(t *testing.T) {
+	result := `{"content":[],"isError":false,"structuredContent":{"customer":{"cardNumber":4111111111111111,"ssn":"123456789","visits":12,"balance":10.5},"cards":[5555555555554444]}}`
+	r, seen := echoServer(t, result, []string{"crm/*"}, nil)
+	args := `{"card":4111111111111111,"ssn":"123456789","cvv":737,"routing_number":"021000021","order":1234567,"nested":[{"pan":5555555555554444}]}`
+	got := mcpDo(t, r, "POST", "crm", callBody("echo", args), s2026("tools/call", "echo"))
+	if got.code != 200 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	sent, _ := seen.Load().(string)
+	for _, secret := range []string{"4111111111111111", "123456789", "737", "021000021", "5555555555554444"} {
+		if strings.Contains(sent, secret) {
+			t.Errorf("the server received %s: %s", secret, sent)
+		}
+		if secret != "737" && secret != "021000021" && strings.Contains(got.body, secret) {
+			t.Errorf("the agent received %s: %s", secret, got.body)
+		}
+	}
+	for _, want := range []string{`"card":"[REDACTED:PCI.PAN]"`, `"ssn":"[REDACTED:GOV.US_SSN]"`, `"cvv":"[REDACTED:PCI.CVV]"`, `"order":1234567`} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("request lacks %s: %s", want, sent)
+		}
+	}
+	for _, want := range []string{`"cardNumber":"[REDACTED:PCI.PAN]"`, `"visits":12`, `"balance":10.5`, `"cards":["[REDACTED:PCI.PAN]"]`} {
+		if !strings.Contains(got.body, want) {
+			t.Errorf("response lacks %s: %s", want, got.body)
+		}
+	}
+	if !json.Valid([]byte(sent)) || !json.Valid([]byte(got.body)) {
+		t.Error("rewritten messages must stay valid JSON")
+	}
+}
+
+// A secret used as a member name is refused: renaming members would change the structure.
+func TestMCPSensitiveMemberNameIsBlocked(t *testing.T) {
+	r, seen := echoServer(t, `{"content":[]}`, []string{"crm/*"}, nil)
+	got := mcpDo(t, r, "POST", "crm", callBody("echo", `{"4111111111111111":"x"}`), s2026("tools/call", "echo"))
+	if got.code != 403 || seen.Load() != nil {
+		t.Fatalf("%d %s (server saw %v)", got.code, got.body, seen.Load())
+	}
+	if strings.Contains(got.body, "4111") {
+		t.Fatalf("the refusal echoes the value: %s", got.body)
 	}
 }
