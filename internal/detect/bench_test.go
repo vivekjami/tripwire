@@ -44,7 +44,7 @@ func benchDetect(b *testing.B, text []byte) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		d.sc.scan(text, nil, true, false, false)
+		d.sc.w.scan(text, nil, true, false, false)
 	}
 }
 
@@ -81,7 +81,7 @@ func TestFrontEndThroughputFloor(t *testing.T) {
 			r := testing.Benchmark(func(b *testing.B) {
 				b.SetBytes(int64(len(c.text)))
 				for j := 0; j < b.N; j++ {
-					d.sc.scan(c.text, nil, true, false, false)
+					d.sc.w.scan(c.text, nil, true, false, false)
 				}
 			})
 			if v := float64(r.Bytes) * float64(r.N) / r.T.Seconds() / 1e6; v > best {

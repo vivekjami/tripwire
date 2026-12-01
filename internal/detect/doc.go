@@ -41,6 +41,13 @@
 //
 // Prefix secrets, IBAN and PEM private keys are matched left to right at token
 // boundaries (see tables.go); the first family that matches at a position wins.
+// A boundary is any position not preceded by an alphanumeric token, AND the
+// position right after a reported span: values written back to back (two keys, a
+// key glued to a card number) are all found. A property test found that the
+// second one used to pass in clear.
+//
+// Keyword context. The keyword window is the 64 original bytes before a candidate. A
+// keyword that is part of a redaction label ("[REDACTED:PCI.CVV]") does not count.
 //
 // # Streaming
 //

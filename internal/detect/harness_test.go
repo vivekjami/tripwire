@@ -597,3 +597,24 @@ func TestShortHighConfidenceWindowDoesNotHideALongerNumber(t *testing.T) {
 		t.Fatalf("%q -> %q (%+v)", text, out, dets)
 	}
 }
+
+// Values written back to back are all found (found by the idempotence property: the second key
+// used to pass in clear because the first one made it "not at a token boundary").
+func TestAdjacentValuesAreAllFound(t *testing.T) {
+	const key, gh, pan = "AKIAIOSFODNN7EXAMPLE", "ghp_aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3", "4111111111111111"
+	for _, text := range []string{key + key, key + gh, gh + key, pan + key, "4111 1111 1111 1111" + key, key + key + key, "x " + key + pan} {
+		want := strings.Count(text, "AKIA") + strings.Count(text, "ghp_")
+		if strings.Contains(text, "4111") {
+			want++
+		}
+		out, dets := wholeText([]byte(text))
+		if len(dets) != want {
+			t.Errorf("%q: %d detections, want %d (%q)", text, len(dets), want, out)
+		}
+		for cut := 0; cut <= len(text); cut++ {
+			if !checkSame(t, []byte(text), []int{cut}) {
+				t.Fatalf("%q cut %d", text, cut)
+			}
+		}
+	}
+}

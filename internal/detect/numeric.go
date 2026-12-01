@@ -133,6 +133,7 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 		}
 		return true
 	}
+	sc.runEndsInSpan = false
 	for gi := 0; gi < len(groups); {
 		if undecided(gi, gi) {
 			return fUndecided, i
@@ -161,6 +162,7 @@ func (sc *scanner) numeric(i int, pa bool) (int, int) {
 				}
 			}
 			sc.add(chosen.class, int(toks[groups[gi].first].s), int(toks[groups[jEnd].last].e), chosen.conf)
+			sc.runEndsInSpan = jEnd == len(groups)-1
 			gi = jEnd + 1
 		} else {
 			gi++

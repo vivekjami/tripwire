@@ -31,10 +31,44 @@ func hasKeyword(w []byte, kws []string) bool {
 			if p+n < len(w) && isLetterByte(w[p+n]) && isLetterByte(kw[n-1]) {
 				continue
 			}
+			if inRedactionLabel(w, p, p+n) {
+				continue // the gateway's own label is not evidence about the text around it
+			}
 			return true
 		}
 	}
 	return false
+}
+
+func isClassByte(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.'
+}
+
+// inRedactionLabel reports whether w[from:to] lies inside the class name of a redaction label,
+// "[REDACTED:PCI.CVV]": the run of class characters around it is closed by ']' and either follows
+// "...:" and is dotted, or reaches the start of the window (the label began before it).
+// Without this a label would act as a keyword on the next turn, and each resend of a redacted
+// conversation would redact further numbers (found by the idempotence property).
+func inRedactionLabel(w []byte, from, to int) bool {
+	for k := from; k < to; k++ {
+		if !isClassByte(w[k]) {
+			return false
+		}
+	}
+	for to < len(w) && isClassByte(w[to]) {
+		to++
+	}
+	if to >= len(w) || w[to] != ']' {
+		return false
+	}
+	dotted := false
+	for from > 0 && isClassByte(w[from-1]) {
+		from--
+	}
+	for k := from; k < to; k++ {
+		dotted = dotted || w[k] == '.'
+	}
+	return from == 0 || (w[from-1] == ':' && dotted)
 }
 
 // window assembles the last ctxWindow original bytes before offset s of

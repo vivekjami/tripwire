@@ -89,14 +89,11 @@ var ErrBlocked = errors.New("detect: stream blocked by policy")
 // Output and detections are independent of how the input was fragmented
 // (see doc.go); that is the contract the split harness enforces.
 type Stream struct {
-	sc  scanner
+	sc  T1 // the detector; its State is the context left of pending[0]
 	dec Decider
 
-	pending   []byte // decoded bytes not yet emitted (the held bytes plus the newest fragment)
-	base      int    // absolute offset of pending[0]
-	ring      []byte // up to 64 original bytes before pending
-	prevAlnum bool
-	prevDigit bool
+	pending []byte // decoded bytes not yet emitted (the held bytes plus the newest fragment)
+	base    int    // absolute offset of pending[0]
 
 	// private-key block suppression
 	inBlock bool
@@ -132,8 +129,9 @@ func NewStream(dec Decider) *Stream { return &Stream{dec: dec} }
 // Reset clears all state so the Stream can be reused for a new text.
 func (s *Stream) Reset(dec Decider) {
 	s.dec = dec
-	s.pending, s.ring, s.Dets = s.pending[:0], s.ring[:0], s.Dets[:0]
-	s.base, s.prevAlnum, s.prevDigit, s.inBlock, s.blocked, s.HeldMax = 0, false, false, false, false, 0
+	s.pending, s.Dets = s.pending[:0], s.Dets[:0]
+	s.sc.Restore(State{})
+	s.base, s.inBlock, s.blocked, s.HeldMax = 0, false, false, 0
 	s.cont = nil
 	s.blk = blockState{tail: s.blk.tail[:0]}
 }
@@ -168,8 +166,11 @@ func (s *Stream) swallowContinuation(p []byte) []byte {
 	if n < len(p) || c.remain == 0 { // something else follows (or the format cannot be longer): the secret is over
 		s.cont = nil
 	}
-	if n > 0 {
-		s.prevAlnum, s.prevDigit = true, false
+	switch {
+	case c.remain == 0:
+		s.sc.Skip(nil) // complete: whatever follows starts at a boundary, like after any reported value
+	case n > 0:
+		s.sc.insideToken()
 	}
 	return p[n:]
 }
@@ -205,9 +206,9 @@ func (s *Stream) ForceResolve(out []byte) ([]byte, error) {
 	if s.blocked {
 		return out, ErrBlocked
 	}
-	s.sc.force = true
+	s.sc.w.force = true
 	out, err := s.drain(out, true)
-	s.sc.force = false
+	s.sc.w.force = false
 	return out, err
 }
 
@@ -225,9 +226,9 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 		if len(s.pending) == 0 {
 			break
 		}
-		s.sc.scan(s.pending, s.ring, final, s.prevAlnum, s.prevDigit)
+		done, safe := s.sc.Feed(s.pending, final)
 		cur := 0
-		for _, d := range s.sc.dets {
+		for _, d := range done {
 			dd := Detection{Class: d.Class, Start: s.base + d.Start, End: s.base + d.End, Conf: d.Conf}
 			out = s.put(out, s.pending[cur:d.Start])
 			dec := s.dec.Decide(dd)
@@ -245,8 +246,8 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 					out = RenderReplacement(out, d.Class, dec.Style, s.pending[d.Start:d.End])
 					s.notify(out[n:])
 				}
-				if s.sc.trunc.ok && s.sc.trunc.end == d.End && s.sc.trunc.remain > 0 {
-					tc := s.sc.trunc
+				if tr := s.sc.w.trunc; tr.ok && tr.end == d.End && tr.remain > 0 {
+					tc := tr
 					s.cont = &tc // the secret continues after the cut: swallow its tail as it arrives
 				}
 			default:
@@ -254,18 +255,11 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 			}
 			cur = d.End
 		}
-		safe := s.sc.safe
-		if safe < cur { // cannot happen: safe is at or after every finalized detection
-			safe = cur
-		}
 		out = s.put(out, s.pending[cur:safe])
-		s.ring = appendRing(s.ring, s.pending[:safe])
 		s.base += safe
-		s.prevAlnum, s.prevDigit = s.sc.prevAlnum, s.sc.prevDigit
 		s.pending = s.pending[:copy(s.pending, s.pending[safe:])]
 
-		if s.sc.pem != nil { // pending now begins at "-----BEGIN"
-			hdr := s.sc.pem.hdrEnd - safe
+		if hdr, ok := s.sc.Header(); ok { // pending now begins at "-----BEGIN"
 			d := Detection{Class: SecretPrivateKey, Start: s.base, End: s.base + hdr, Conf: privateKeyConf}
 			dec := s.dec.Decide(d)
 			switch dec.Action {
@@ -284,19 +278,17 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				}
 				s.inBlock = true
 				s.blk = blockState{start: s.base, hdrEnd: s.base + hdr, tail: s.blk.tail[:0]}
-				s.ring = appendRing(s.ring, s.pending[:hdr])
+				s.sc.Skip(s.pending[:hdr])
 				s.base += hdr
 				s.pending = s.pending[:copy(s.pending, s.pending[hdr:])]
-				s.prevAlnum, s.prevDigit = false, false
 				s.Dets = append(s.Dets, d) // the span is widened to the END marker when the block closes
 				continue
 			default: // Pass: the header is ordinary text; keep scanning after it
 				s.Dets = append(s.Dets, d)
 				out = s.put(out, s.pending[:hdr])
-				s.ring = appendRing(s.ring, s.pending[:hdr])
+				s.sc.Skip(s.pending[:hdr])
 				s.base += hdr
 				s.pending = s.pending[:copy(s.pending, s.pending[hdr:])]
-				s.prevAlnum, s.prevDigit = false, false
 				continue
 			}
 		}
@@ -357,7 +349,8 @@ func (s *Stream) consumeBlock() bool {
 func (s *Stream) finishBlock(bodyLen, used int) {
 	end := s.blk.hdrEnd + bodyLen
 	// the keyword-context ring must hold the last bytes of the text before the new pending start
-	s.ring = appendRing(appendRing(s.ring, s.blk.tail), s.pending[:used])
+	s.sc.Skip(s.blk.tail)
+	s.sc.Skip(s.pending[:used])
 	s.base += used
 	s.pending = s.pending[:copy(s.pending, s.pending[used:])]
 	s.endBlock(end)
@@ -371,7 +364,7 @@ func (s *Stream) endBlock(end int) {
 		}
 	}
 	s.inBlock = false
-	s.prevAlnum, s.prevDigit = false, false
+	s.sc.Skip(nil) // the text after the block starts at a token boundary
 }
 
 // findPEMEnd finds the first "-----END <...PRIVATE KEY>-----" in win whose end

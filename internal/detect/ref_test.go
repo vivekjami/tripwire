@@ -116,13 +116,13 @@ func refDetect(text []byte) []Detection {
 		if !prevAlnum {
 			if d, next, ok := refSecret(v, i); ok {
 				dets = append(dets, d)
-				i, prevAlnum, prevDigit = next, true, false
+				i, prevAlnum, prevDigit = next, false, false // a boundary follows a reported value
 				continue
 			}
 			if t.kind == 'L' && t.ch >= 'A' && t.ch <= 'Z' {
 				if d, next, ok := refIBAN(v, i); ok {
 					dets = append(dets, d)
-					i, prevAlnum, prevDigit = next, true, false
+					i, prevAlnum, prevDigit = next, false, false
 					continue
 				}
 			}
@@ -130,7 +130,9 @@ func refDetect(text []byte) []Detection {
 		if t.kind == 'D' {
 			ds, next := refNumeric(text, v, i)
 			dets = append(dets, ds...)
-			i, prevAlnum, prevDigit = next, true, true
+			// does a reported number end the run (i.e. cover its last digit)?
+			ends := len(ds) > 0 && ds[len(ds)-1].End == v[lastDigitBefore(v, next)].e
+			i, prevAlnum, prevDigit = next, !ends, true
 			continue
 		}
 		prevAlnum, prevDigit = t.kind == 'D' || t.kind == 'L', t.kind == 'D'
@@ -529,4 +531,14 @@ func isRefSkip(r rune) bool {
 		}
 	}
 	return false
+}
+
+// lastDigitBefore is the index of the last digit token before position next.
+func lastDigitBefore(v []rtok, next int) int {
+	for k := next - 1; k >= 0; k-- {
+		if v[k].kind == 'D' {
+			return k
+		}
+	}
+	return 0
 }

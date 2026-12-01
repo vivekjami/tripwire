@@ -46,6 +46,8 @@ type scanner struct {
 	pem       *pemStart
 	pemV      pemStart
 
+	runEndsInSpan bool // set by numeric: its last reported window ends the digit run
+
 	// force is set only by Stream.ForceResolve (the max-hold timer): a secret whose literal
 	// is complete but whose body is cut off by the end of the text is then reported as a
 	// detection over what was received, and trunc says how its continuation may look.
@@ -124,7 +126,7 @@ func (sc *scanner) scanTokens(text, ring []byte, final, prevAlnum, prevDigit boo
 				return
 			}
 			if res == fMatch {
-				i, pa, pd = next, true, false
+				i, pa, pd = next, false, false // the position after a reported value is a boundary
 				continue
 			}
 			if t.kind == kLetter && t.ch >= 'A' && t.ch <= 'Z' {
@@ -134,7 +136,7 @@ func (sc *scanner) scanTokens(text, ring []byte, final, prevAlnum, prevDigit boo
 					return
 				}
 				if res == fMatch {
-					i, pa, pd = next, true, false
+					i, pa, pd = next, false, false
 					continue
 				}
 			}
@@ -145,7 +147,9 @@ func (sc *scanner) scanTokens(text, ring []byte, final, prevAlnum, prevDigit boo
 				return // numeric sets safe/prevAlnum/prevDigit itself
 			}
 			if res == fMatch {
-				i, pa, pd = next, true, true
+				// If a reported number ends the run, what is glued to it starts at a boundary
+				// (a key written straight after a card number must not slip through).
+				i, pa, pd = next, !sc.runEndsInSpan, true
 				continue
 			}
 		}
