@@ -323,6 +323,9 @@ func secretValue(kw string, v []byte) (Class, uint8, bool) {
 // isTemplateValue recognises values that stand for a secret rather than being one: redaction labels,
 // all-star masks, ${VAR} / $(cmd) / $VAR substitutions, {{ templates }}, <placeholders> and %VAR%.
 func isTemplateValue(v []byte) bool {
+	if isVaultToken(v) {
+		return true
+	}
 	switch v[0] {
 	case '[':
 		return len(v) >= 9 && string(v[:9]) == "[REDACTED"
@@ -351,6 +354,23 @@ func isTemplateValue(v []byte) bool {
 		return len(v) > 2 && v[len(v)-1] == '%'
 	}
 	return false
+}
+
+// isVaultToken recognises a tokenization-vault token (tw_xx_ and twelve lower-case letters): it stands
+// for a value that is already protected and must not be treated as a secret in its own right.
+func isVaultToken(v []byte) bool {
+	if len(v) != 18 || string(v[:3]) != "tw_" || v[5] != '_' {
+		return false
+	}
+	for i, c := range v {
+		if i != 5 && i >= 3 && (c < 'a' || c > 'z') {
+			return false
+		}
+		if i == 0 || i == 1 {
+			continue
+		}
+	}
+	return true
 }
 
 // entropy is the Shannon entropy of b in bits per byte.
