@@ -5,9 +5,8 @@
 //
 // Rules decide what happens to a DETECTED SPAN (class, confidence) given where
 // it is flowing (direction, destination tier) and who the agent is. Actions in
-// v0: allow, redact, block. (tokenize and require_approval arrive with the
-// vault and approvals in later phases; a rule naming them is a lint ERROR, never
-// silently treated as redact or allow.)
+// allow, redact, tokenize (reversible token from the vault), require_approval (a deny that a
+// human grant can lift) and block.
 package policy
 
 import "github.com/vivekjami/tripwire/internal/detect"
@@ -60,14 +59,18 @@ func (t Tier) String() string {
 // Action is what is done to a span.
 type Action uint8
 
-// Actions, ordered by precedence (higher wins): block > redact > allow.
+// Actions, ordered by precedence (higher wins): block > require_approval > tokenize > redact > allow.
 const (
 	Allow Action = iota
 	Redact
+	Tokenize
+	RequireApproval
 	Block
 )
 
-func (a Action) String() string { return [...]string{"allow", "redact", "block"}[a] }
+func (a Action) String() string {
+	return [...]string{"allow", "redact", "tokenize", "require_approval", "block"}[a]
+}
 
 // Mode is how a rule is applied.
 type Mode uint8
@@ -114,6 +117,8 @@ type Input struct {
 	Direction Direction
 	Agent     *AgentInfo
 	Dest      Destination
+	// Approved says a valid one-time grant covers this call: require_approval rules are skipped.
+	Approved bool
 }
 
 // Decision is the outcome for one span.
@@ -125,6 +130,9 @@ type Decision struct {
 	WouldRule string // the monitor/shadow rule behind WouldHave ("" when none)
 	WouldMode Mode
 	PolicyVer uint32
+	// DetokenizeFor lists the tool globs that may receive the real value of a token issued by the
+	// winning tokenize rule.
+	DetokenizeFor []string
 }
 
 // Differs reports whether a monitor/shadow rule would have acted differently.

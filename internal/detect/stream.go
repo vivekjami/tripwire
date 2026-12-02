@@ -32,6 +32,25 @@ type Decision struct {
 	Action      Action
 	Style       Style  // used when Replacement is nil
 	Replacement []byte // for Redact: the text emitted instead (no newlines, JSON-safe once escaped)
+	// Tokenize, when set on a Redact decision, produces the replacement from the span's text (a
+	// reversible token). When it reports false (vault down or full) the span is redacted with the
+	// label instead: tokenization never falls back to letting the value through.
+	Tokenize func(c Class, value []byte) ([]byte, bool)
+	// Approval marks a Block that a human grant can lift (require_approval).
+	Approval bool
+}
+
+// Render appends what replaces a redacted span: the explicit Replacement, a token, or the label.
+func (d Decision) Render(dst []byte, c Class, span []byte) []byte {
+	if d.Replacement != nil {
+		return append(dst, d.Replacement...)
+	}
+	if d.Tokenize != nil {
+		if tok, ok := d.Tokenize(c, span); ok {
+			return append(dst, tok...)
+		}
+	}
+	return RenderReplacement(dst, c, d.Style, span)
 }
 
 // RenderReplacement appends the replacement for a redacted span.
@@ -284,12 +303,8 @@ func (s *Stream) drain1(out []byte, final bool) ([]byte, error) {
 				s.pending = s.pending[:0]
 				return out, ErrBlocked
 			case Redact:
-				if dec.Replacement != nil {
-					out = s.put(out, dec.Replacement)
-				} else {
-					s.scratch = RenderReplacement(s.scratch[:0], d.Class, dec.Style, s.pending[d.Start:d.End])
-					out = s.put(out, s.scratch)
-				}
+				s.scratch = dec.Render(s.scratch[:0], d.Class, s.pending[d.Start:d.End])
+				out = s.put(out, s.scratch)
 				if tr := s.sc.w.trunc; tr.ok && tr.end == d.End && tr.remain > 0 {
 					tc := tr
 					s.cont = &tc // the secret continues after the cut: swallow its tail as it arrives

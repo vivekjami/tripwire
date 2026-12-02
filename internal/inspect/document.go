@@ -182,7 +182,7 @@ func (d *Doc) value(doc []byte, p DocParams, res *DocResult, it item) bool {
 		switch dec.Action {
 		case detect.Block:
 			res.Stats.Blocks++
-			res.Verdict = Verdict{Blocked: true, Reason: ReasonPolicy, Class: x.Class}
+			res.Verdict = Verdict{Blocked: true, Reason: ReasonPolicy, Class: x.Class, Approval: dec.Approval}
 			return false
 		case detect.Redact:
 			res.Stats.Redactions++
@@ -191,7 +191,7 @@ func (d *Doc) value(doc []byte, p DocParams, res *DocResult, it item) bool {
 				repl = dec.Replacement
 			} else {
 				off := len(d.arena)
-				d.arena = detect.RenderReplacement(d.arena, x.Class, dec.Style, text[x.Start:x.End])
+				d.arena = dec.Render(d.arena, x.Class, text[x.Start:x.End])
 				repl = d.arena[off:]
 				if it.kind == DocArgs && !inJSONString(text[:x.Start]) {
 					q := append(append([]byte{'"'}, repl...), '"')

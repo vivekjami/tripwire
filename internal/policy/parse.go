@@ -27,6 +27,8 @@ type RuleY struct {
 	Style    string `yaml:"style"`
 	Priority int    `yaml:"priority"`
 	Override bool   `yaml:"override"`
+	// DetokenizeFor (tokenize rules only): tool globs that receive the real value at MCP egress.
+	DetokenizeFor []string `yaml:"detokenize_for"`
 }
 
 // MatchY is the match section. Every list is "any of"; dimensions are ANDed.

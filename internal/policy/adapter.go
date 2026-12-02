@@ -8,6 +8,10 @@ type SpanContext struct {
 	Agent *AgentInfo
 	Dir   Direction
 	Dest  Destination
+	// Tokenizer turns a span into a vault token (nil: tokenize rules fall back to redaction).
+	Tokenizer func(c detect.Class, value []byte) ([]byte, bool)
+	// Approved says a one-time grant covers this call.
+	Approved bool
 }
 
 // Record receives every decision (for lineage and the shadow report). It runs on
@@ -18,13 +22,18 @@ type Record func(d detect.Detection, dec Decision)
 // stream/message. A request captures one Snapshot and one Decider.
 func (s *Snapshot) Decider(ctx SpanContext, rec Record) detect.Decider {
 	return detect.DeciderFunc(func(d detect.Detection) detect.Decision {
-		dec := s.Decide(Input{Class: d.Class, Conf: d.Conf, Direction: ctx.Dir, Agent: ctx.Agent, Dest: ctx.Dest})
+		dec := s.Decide(Input{Class: d.Class, Conf: d.Conf, Direction: ctx.Dir, Agent: ctx.Agent, Dest: ctx.Dest, Approved: ctx.Approved})
 		if rec != nil {
 			rec(d, dec)
 		}
 		switch dec.Action {
 		case Block:
 			return detect.Decision{Action: detect.Block}
+		case RequireApproval:
+			return detect.Decision{Action: detect.Block, Approval: true}
+		case Tokenize:
+			// without a vault the span is redacted, never allowed through
+			return detect.Decision{Action: detect.Redact, Style: detect.Style(dec.Style), Tokenize: ctx.Tokenizer}
 		case Redact:
 			return detect.Decision{Action: detect.Redact, Style: detect.Style(dec.Style)}
 		}

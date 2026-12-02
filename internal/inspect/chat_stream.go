@@ -59,10 +59,11 @@ type choiceState struct {
 
 // core is the state and logic shared by the chat and Responses inspectors.
 type core struct {
-	cfg        Config
-	stats      Stats
-	blocked    Verdict
-	lastDetect detect.Class
+	cfg          Config
+	stats        Stats
+	blocked      Verdict
+	lastDetect   detect.Class
+	lastApproval bool // the last policy block was a require_approval
 }
 
 // ChatInspector processes the events of ONE streamed chat completion.
@@ -113,10 +114,21 @@ func (d countingDecider) Decide(x detect.Detection) detect.Decision {
 	case detect.Redact:
 		d.c.stats.Redactions++
 		if d.ts.quote && !d.ts.json.inString && dec.Replacement == nil {
-			dec.Replacement = []byte(`"[REDACTED:` + x.Class.String() + `]"`)
+			if tk := dec.Tokenize; tk != nil {
+				// inside tool-call arguments outside a JSON string the replacement must be a quoted string
+				dec.Tokenize = func(c detect.Class, v []byte) ([]byte, bool) {
+					if t, ok := tk(c, v); ok {
+						return append(append([]byte{'"'}, t...), '"'), true
+					}
+					return []byte(`"[REDACTED:` + c.String() + `]"`), true
+				}
+			} else {
+				dec.Replacement = []byte(`"[REDACTED:` + x.Class.String() + `]"`)
+			}
 		}
 	case detect.Block:
 		d.c.stats.Blocks++
+		d.c.lastApproval = dec.Approval
 	}
 	return dec
 }
@@ -229,7 +241,7 @@ func (c *core) after(ts *textStream, err error) Verdict {
 		}
 	}
 	if err == detect.ErrBlocked {
-		c.blocked = Verdict{Blocked: true, Reason: ReasonPolicy, Class: c.lastDetect}
+		c.blocked = Verdict{Blocked: true, Reason: ReasonPolicy, Class: c.lastDetect, Approval: c.lastApproval}
 		return c.blocked
 	}
 	if c.cfg.MaxMatches > 0 && c.stats.Detections > c.cfg.MaxMatches {

@@ -14,17 +14,18 @@ const allTiers = uint8(1<<numTiers - 1)
 
 // crule is a compiled rule.
 type crule struct {
-	id       string
-	mode     Mode
-	action   Action
-	style    Style
-	priority int
-	override bool
-	classes  ClassSet
-	dirs     uint8
-	tiers    uint8
-	minConf  uint8
-	spec     int
+	id            string
+	mode          Mode
+	action        Action
+	detokenizeFor []string
+	style         Style
+	priority      int
+	override      bool
+	classes       ClassSet
+	dirs          uint8
+	tiers         uint8
+	minConf       uint8
+	spec          int
 
 	agentIDs, tenants, groups []string
 	lacks, has                bool
@@ -50,7 +51,7 @@ type Snapshot struct {
 func (s *Snapshot) Rules() int { return len(s.rules) }
 
 var (
-	actionByName = map[string]Action{"allow": Allow, "redact": Redact, "block": Block}
+	actionByName = map[string]Action{"allow": Allow, "redact": Redact, "tokenize": Tokenize, "require_approval": RequireApproval, "block": Block}
 	modeByName   = map[string]Mode{"enforce": Enforce, "monitor": Monitor, "shadow": Shadow}
 	styleByName  = map[string]Style{"label": StyleLabel, "mask": StyleMask, "mask_last4": StyleMaskLast4}
 	dirByName    = func() map[string]Direction {
@@ -127,14 +128,18 @@ func Parse(raw []byte, tax *Taxonomy) (*Snapshot, Problems) {
 		switch ry.Action {
 		case "":
 			add(line("action"), p+".action", "must be set", false)
-		case "tokenize", "require_approval":
-			add(line("action"), p+".action", fmt.Sprintf("action %q is not supported yet (tokenize needs the vault, require_approval needs the approvals service); refusing to treat it as another action", ry.Action), false)
 		default:
 			if a, ok := actionByName[ry.Action]; ok {
 				r.action = a
 			} else {
-				add(line("action"), p+".action", fmt.Sprintf("unknown action %q (allow, redact, block)", ry.Action), false)
+				add(line("action"), p+".action", fmt.Sprintf("unknown action %q (allow, redact, tokenize, require_approval, block)", ry.Action), false)
 			}
+		}
+		if len(ry.DetokenizeFor) > 0 {
+			if r.action != Tokenize {
+				add(line("detokenize_for"), p+".detokenize_for", "only a tokenize rule can name tools that receive the real value", false)
+			}
+			r.detokenizeFor = ry.DetokenizeFor
 		}
 		r.style = s.defaultStyle
 		if ry.Style != "" {

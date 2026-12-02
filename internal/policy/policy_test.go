@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,20 +207,19 @@ func TestLinterErrorsWithLines(t *testing.T) {
 		src  string
 		want string
 	}{
-		"unknown class":    {"version: 1\nrules:\n  - {id: a, match: {class: NOPE.X}, action: allow}\n", "matches no class"},
-		"unknown action":   {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: explode}\n", "unknown action"},
-		"tokenize refused": {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: tokenize}\n", "not supported yet"},
-		"approval refused": {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: require_approval}\n", "not supported yet"},
-		"duplicate id":     {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: allow}\n  - {id: a, match: {class: PCI.CVV}, action: allow}\n", "duplicate rule id"},
-		"missing id":       {"version: 1\nrules:\n  - {match: {class: PCI.PAN}, action: allow}\n", "must be set"},
-		"bad direction":    {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, direction: sideways}, action: allow}\n", "unknown direction"},
-		"bad tier":         {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, destination: {tier: moon}}, action: allow}\n", "unknown tier"},
-		"bad mode":         {"version: 1\nrules:\n  - {id: a, mode: yolo, match: {class: PCI.PAN}, action: allow}\n", "unknown mode"},
-		"bad confidence":   {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, min_confidence: 150}, action: allow}\n", "0-100"},
-		"wrong version":    {"version: 2\n", "unsupported policy version"},
-		"unknown field":    {"version: 1\nrules:\n  - {id: a, matchh: {}, action: allow}\n", "matchh"},
-		"contradiction":    {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: allow}\n  - {id: b, match: {class: PCI.PAN}, action: block}\n", "contradicts"},
-		"both clearances":  {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, agent: {lacks_clearance: true, has_clearance: true}}, action: allow}\n", "cannot both be set"},
+		"unknown class":        {"version: 1\nrules:\n  - {id: a, match: {class: NOPE.X}, action: allow}\n", "matches no class"},
+		"unknown action":       {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: explode}\n", "unknown action"},
+		"detokenize on redact": {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: redact, detokenize_for: [pay.*]}\n", "only a tokenize rule"},
+		"duplicate id":         {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: allow}\n  - {id: a, match: {class: PCI.CVV}, action: allow}\n", "duplicate rule id"},
+		"missing id":           {"version: 1\nrules:\n  - {match: {class: PCI.PAN}, action: allow}\n", "must be set"},
+		"bad direction":        {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, direction: sideways}, action: allow}\n", "unknown direction"},
+		"bad tier":             {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, destination: {tier: moon}}, action: allow}\n", "unknown tier"},
+		"bad mode":             {"version: 1\nrules:\n  - {id: a, mode: yolo, match: {class: PCI.PAN}, action: allow}\n", "unknown mode"},
+		"bad confidence":       {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, min_confidence: 150}, action: allow}\n", "0-100"},
+		"wrong version":        {"version: 2\n", "unsupported policy version"},
+		"unknown field":        {"version: 1\nrules:\n  - {id: a, matchh: {}, action: allow}\n", "matchh"},
+		"contradiction":        {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN}, action: allow}\n  - {id: b, match: {class: PCI.PAN}, action: block}\n", "contradicts"},
+		"both clearances":      {"version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, agent: {lacks_clearance: true, has_clearance: true}}, action: allow}\n", "cannot both be set"},
 	} {
 		s, ps := Parse([]byte(c.src), tax(t))
 		if s != nil || len(ps.Errors()) == 0 {
@@ -386,7 +386,7 @@ func TestReloadUnderLoad(t *testing.T) {
 				s := h.Load()
 				d1 := s.Decide(Input{Class: detect.PCIPAN, Conf: 99, Direction: FromModel})
 				d2 := s.Decide(Input{Class: detect.PCIPAN, Conf: 99, Direction: FromModel})
-				if d1 != d2 || (d1.RuleID != "a" && d1.RuleID != "b") || d1.PolicyVer != s.Version {
+				if !reflect.DeepEqual(d1, d2) || (d1.RuleID != "a" && d1.RuleID != "b") || d1.PolicyVer != s.Version {
 					bad.Add(1)
 				}
 			}
@@ -468,4 +468,42 @@ func FuzzPolicyParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestTokenizeAndApprovalActions(t *testing.T) {
+	src := "version: 1\nrules:\n" +
+		"  - {id: tok, match: {class: PCI.PAN}, action: tokenize, detokenize_for: [pay.*, refund]}\n" +
+		"  - {id: appr, match: {class: GOV.US_SSN, direction: [to_tool]}, action: require_approval}\n" +
+		"  - {id: red, match: {class: SECRET.*}, action: redact}\n"
+	snap, ps := Parse([]byte(src), tax(t))
+	if snap == nil {
+		t.Fatal(ps.Error())
+	}
+	d := snap.Decide(Input{Class: detect.PCIPAN, Conf: 99, Direction: FromModel})
+	if d.Action != Tokenize || !reflect.DeepEqual(d.DetokenizeFor, []string{"pay.*", "refund"}) {
+		t.Fatalf("tokenize decision: %+v", d)
+	}
+	d = snap.Decide(Input{Class: detect.GOVUSSSN, Conf: 99, Direction: ToTool})
+	if d.Action != RequireApproval {
+		t.Fatalf("require_approval decision: %+v", d)
+	}
+	if d = snap.Decide(Input{Class: detect.GOVUSSSN, Conf: 99, Direction: ToTool, Approved: true}); d.Action != Allow {
+		t.Fatalf("a grant must lift require_approval for the call: %+v", d)
+	}
+	// through the adapter: approval is a block that a grant can lift; tokenize without a vault redacts
+	dec := snap.Decider(SpanContext{Dir: ToTool}, nil).Decide(detect.Detection{Class: detect.GOVUSSSN, Conf: 99})
+	if dec.Action != detect.Block || !dec.Approval {
+		t.Fatalf("adapter approval: %+v", dec)
+	}
+	dec = snap.Decider(SpanContext{Dir: FromModel}, nil).Decide(detect.Detection{Class: detect.PCIPAN, Conf: 99})
+	if dec.Action != detect.Redact || dec.Tokenize != nil {
+		t.Fatalf("tokenize without a tokenizer must redact: %+v", dec)
+	}
+	// precedence: block beats require_approval beats tokenize beats redact
+	order := []Action{Allow, Redact, Tokenize, RequireApproval, Block}
+	for i := 1; i < len(order); i++ {
+		if order[i] <= order[i-1] {
+			t.Fatalf("precedence broken at %v", order[i])
+		}
+	}
 }

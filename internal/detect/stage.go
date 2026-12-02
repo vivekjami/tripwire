@@ -168,12 +168,8 @@ func (s *StageStream) drain1(out []byte, final bool) ([]byte, error) {
 			s.pending = s.pending[:0]
 			return out, ErrBlocked
 		case Redact:
-			if dec.Replacement != nil {
-				out = s.emit(out, dec.Replacement)
-			} else {
-				s.scratch = RenderReplacement(s.scratch[:0], d.Class, dec.Style, s.pending[start:d.End])
-				out = s.emit(out, s.scratch)
-			}
+			s.scratch = dec.Render(s.scratch[:0], d.Class, s.pending[start:d.End])
+			out = s.emit(out, s.scratch)
 		default:
 			out = s.emit(out, s.pending[start:d.End])
 		}

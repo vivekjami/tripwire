@@ -63,6 +63,9 @@ func pick(cands []*crule, in *Input, ci int, includeNonEnforce bool) *crule {
 		if r.mode != Enforce && !includeNonEnforce {
 			continue
 		}
+		if in.Approved && r.action == RequireApproval {
+			continue // a grant lifts a require_approval rule for this call only
+		}
 		if !r.residual(in, ci) {
 			continue
 		}
@@ -94,7 +97,7 @@ func (s *Snapshot) Decide(in Input) Decision {
 		return d
 	}
 	if enf := pick(cands, &in, ci, false); enf != nil {
-		d.Action, d.Style, d.RuleID, d.WouldHave = enf.action, enf.style, enf.id, enf.action
+		d.Action, d.Style, d.RuleID, d.WouldHave, d.DetokenizeFor = enf.action, enf.style, enf.id, enf.action, enf.detokenizeFor
 	}
 	if would := pick(cands, &in, ci, true); would != nil && would.mode != Enforce && would.action != d.Action {
 		d.WouldHave, d.WouldRule, d.WouldMode = would.action, would.id, would.mode

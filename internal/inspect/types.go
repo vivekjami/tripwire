@@ -68,6 +68,8 @@ type Verdict struct {
 	Reason  Reason
 	Class   detect.Class // the class behind a policy block
 	Tool    string       // the offending tool name
+	// Approval says the policy block is a require_approval a grant can lift.
+	Approval bool
 }
 
 // EmitKind says what Emit is being asked to send.
