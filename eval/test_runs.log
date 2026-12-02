@@ -1,1 +1,3 @@
 2026-12-02T04:16:15Z freeze commit=0acaa476d4b9+dirty user=vivek hash=810bdb69da6f3922 seed=900000 n=20000
+2026-12-02T04:41:45Z freeze commit=d3c07f658dc6+dirty user=vivek hash=0abc0bbc70d504e0 seed=900000 n=20000
+# the test split was re-frozen as evalset-2 before any final run: PII.NAME and PII.ADDRESS families were added

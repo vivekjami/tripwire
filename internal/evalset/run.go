@@ -32,8 +32,8 @@ func NewPipeline() (*Pipeline, error) {
 	if err != nil {
 		return nil, err
 	}
-	set := &detect.StageSet{Dict: d, Labels: labels, T3: &detect.T3Options{StrictTailHold: true}, Decode: true}
-	return &Pipeline{set: set, names: []string{"dict", "labels", "decode", "t3"}}, nil
+	set := &detect.StageSet{Dict: d, Labels: labels, T3: &detect.T3Options{StrictTailHold: true}, Decode: true, PII: &detect.PIIScan{Names: true, Addresses: true}}
+	return &Pipeline{set: set, names: []string{"dict", "labels", "pii", "decode", "t3"}}, nil
 }
 
 // Pred is one detection with the stage that produced it.

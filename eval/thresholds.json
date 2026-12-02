@@ -50,6 +50,11 @@
       "tau_hi": 87.0,
       "tau_lo": 87.0
     },
+    "PII.ADDRESS": {
+      "on_uncertain": "record",
+      "tau_hi": 78.0,
+      "tau_lo": 78.0
+    },
     "PII.CONTACT.EMAIL": {
       "on_uncertain": "record",
       "tau_hi": 90.0,
@@ -59,6 +64,11 @@
       "on_uncertain": "record",
       "tau_hi": 70.0,
       "tau_lo": 70.0
+    },
+    "PII.NAME": {
+      "on_uncertain": "record",
+      "tau_hi": 75.0,
+      "tau_lo": 75.0
     },
     "SECRET.ANTHROPIC": {
       "on_uncertain": "record",

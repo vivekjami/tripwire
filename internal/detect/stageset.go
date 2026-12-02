@@ -16,13 +16,15 @@ type StageSet struct {
 	T3 *T3Options
 	// Formats are vendor secret formats loaded from a data file.
 	Formats []Format
+	// PII finds names and addresses from context cues (and an optional gazetteer).
+	PII *PIIScan
 	// Decode finds values hidden in base64 or percent-encoded tokens (holds an open token).
 	Decode bool
 }
 
 // Empty reports that the set adds nothing.
 func (s *StageSet) Empty() bool {
-	return s == nil || s.Dict == nil && s.Labels == nil && s.T3 == nil && !s.Decode && len(s.Formats) == 0
+	return s == nil || s.Dict == nil && s.Labels == nil && s.T3 == nil && s.PII == nil && !s.Decode && len(s.Formats) == 0
 }
 
 // scanners returns fresh scanner instances in chain order: session literals, dictionary, labels, T3.
@@ -37,6 +39,9 @@ func (s *StageSet) scanners(session *dict.Automaton, sessionClass func(uint32) C
 		}
 		if s.Labels != nil {
 			out = append(out, &LiteralStage{Auto: s.Labels, ClassOf: func(uint32) Class { return LabelConfidential }, Conf: 90})
+		}
+		if s.PII != nil {
+			out = append(out, s.PII)
 		}
 		if len(s.Formats) > 0 {
 			out = append(out, &FormatScan{Formats: s.Formats})

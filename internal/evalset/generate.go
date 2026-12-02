@@ -90,6 +90,10 @@ var frames = []frame{
 	{"mail2", "PII.CONTACT.EMAIL", "contact_email: %s"},
 	{"tel1", "PII.CONTACT.PHONE", "Call me on %s after lunch."},
 	{"tel2", "PII.CONTACT.PHONE", "phone: %s"},
+	{"name1", "PII.NAME", "Please call Dr. %s tomorrow about the results."},
+	{"name2", "PII.NAME", "The appointment is with Ms %s at noon."},
+	{"addr1", "PII.ADDRESS", "The parcel goes to %s and needs a signature."},
+	{"addr2", "PII.ADDRESS", "Home address: %s"},
 	{"dict1", "CUSTOM.DICT", "The roadmap for %s slipped a quarter."},
 	{"dict2", "CUSTOM.DICT", "Do not mention %s to the vendor."},
 	{"label1", "LABEL.CONFIDENTIAL", "Slide footer reads: %s - not for external sharing."},
@@ -161,7 +165,7 @@ var obfs = []struct {
 // isT1Class: classes the structural scanner reports (it drops invisible characters before matching).
 func isT1Class(c string) bool {
 	switch c {
-	case "GOV.IN_PAN", "SECRET.URL_CRED", "SECRET.GENERIC", "SECRET.AWS_SECRET", "PII.CONTACT.EMAIL", "PII.CONTACT.PHONE", "CUSTOM.DICT", "LABEL.CONFIDENTIAL":
+	case "GOV.IN_PAN", "SECRET.URL_CRED", "SECRET.GENERIC", "SECRET.AWS_SECRET", "PII.CONTACT.EMAIL", "PII.CONTACT.PHONE", "PII.NAME", "PII.ADDRESS", "CUSTOM.DICT", "LABEL.CONFIDENTIAL":
 		return false
 	}
 	return true

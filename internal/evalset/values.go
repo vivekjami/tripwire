@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the generator version recorded in manifests; bump it whenever generated output changes.
-const Version = "evalset-1"
+const Version = "evalset-2"
 
 const (
 	alnum  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -60,12 +60,25 @@ var gens = map[string]func(r *rand.Rand) string{
 	"SECRET.URL_CRED": func(r *rand.Rand) string {
 		return pick(r, "abcdefghijklmnop", 5+r.IntN(4)) + ":" + mixed(r, alnum, 10+r.IntN(6))
 	},
-	"SECRET.GENERIC":     func(r *rand.Rand) string { return mixed(r, alnum+"!#$%", 10+r.IntN(10)) },
-	"PII.CONTACT.EMAIL":  fromGen("PII.CONTACT.EMAIL"),
-	"PII.CONTACT.PHONE":  phone,
+	"SECRET.GENERIC":    func(r *rand.Rand) string { return mixed(r, alnum+"!#$%", 10+r.IntN(10)) },
+	"PII.CONTACT.EMAIL": fromGen("PII.CONTACT.EMAIL"),
+	"PII.CONTACT.PHONE": phone,
+	"PII.NAME": func(r *rand.Rand) string {
+		return nameFirst[r.IntN(len(nameFirst))] + " " + nameLast[r.IntN(len(nameLast))]
+	},
+	"PII.ADDRESS": func(r *rand.Rand) string {
+		return fmt.Sprintf("%d %s %s", 1+r.IntN(999), streetNames[r.IntN(len(streetNames))], streetKinds[r.IntN(len(streetKinds))])
+	},
 	"CUSTOM.DICT":        func(r *rand.Rand) string { return dictTerms[r.IntN(len(dictTerms))] },
 	"LABEL.CONFIDENTIAL": func(r *rand.Rand) string { return labelPhrases[r.IntN(len(labelPhrases))] },
 }
+
+var (
+	nameFirst   = []string{"Elena", "Marcus", "Priya", "Tomas", "Ingrid", "Kofi", "Mei", "Rafael", "Sana", "Viktor", "Amara", "Jonas"}
+	nameLast    = []string{"Marsh", "Okafor", "Lindqvist", "Varga", "Rao", "Delgado", "Hartmann", "Nakamura", "Bellamy", "Quispe", "Novak", "Abara"}
+	streetNames = []string{"Baker", "Elm", "Maple", "Harbour", "Willow", "Cedar", "Mill", "Orchard", "Station", "Linden"}
+	streetKinds = []string{"Street", "Avenue", "Road", "Lane", "Boulevard", "Drive", "Court", "Way"}
+)
 
 // dictTerms is the evaluation tenant's dictionary (internal code names).
 var dictTerms = []string{"Project Falcon", "Project Larkspur", "acme-internal", "Operation Bluebird", "codename Tundra", "Helios Initiative"}

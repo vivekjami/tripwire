@@ -1,5 +1,5 @@
 {
-  "version": "evalset-1",
+  "version": "evalset-2",
   "seed": 1000,
   "n": 20000,
   "classes": {
@@ -40,14 +40,22 @@
       "fp_per_1k_benign": 0
     },
     "PCI.PAN": {
-      "f1": 0.999,
-      "fp_per_1k_benign": 0.255
+      "f1": 0.998,
+      "fp_per_1k_benign": 0.374
+    },
+    "PII.ADDRESS": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
     },
     "PII.CONTACT.EMAIL": {
       "f1": 1,
       "fp_per_1k_benign": 0
     },
     "PII.CONTACT.PHONE": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "PII.NAME": {
       "f1": 1,
       "fp_per_1k_benign": 0
     },
