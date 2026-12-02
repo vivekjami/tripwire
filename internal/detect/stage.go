@@ -193,9 +193,11 @@ func (s *StageStream) drain1(out []byte, final bool) ([]byte, error) {
 // LiteralStage is the T2 scanner: a dictionary (tenant terms, phrase tables) or the session's
 // known values. Hold-back is only while the automaton is inside a possible term.
 type LiteralStage struct {
-	Auto    *dict.Automaton
-	ClassOf func(id uint32) Class // nil: every term is CustomDict
-	Conf    uint8                 // 0 means 90
+	Auto *dict.Automaton
+	// Prefilter, when set, lets a window that cannot contain any term skip the automaton.
+	Prefilter *dict.Prefilter
+	ClassOf   func(id uint32) Class // nil: every term is CustomDict
+	Conf      uint8                 // 0 means 90
 }
 
 var _ StageScanner = (*LiteralStage)(nil)
@@ -204,6 +206,17 @@ var _ StageScanner = (*LiteralStage)(nil)
 func (l *LiteralStage) Scan(prefix, w []byte, final bool) ([]Span, int) {
 	if l.Auto == nil {
 		return nil, len(w)
+	}
+	if l.Prefilter != nil && !l.Prefilter.MayMatch(w) {
+		// No term occurs in w. Only the last three bytes can start one that is still incomplete, so the
+		// automaton need only look at those to know how many bytes to hold.
+		cut := max(len(w)-3, 0)
+		st := l.Auto.Seed(append(append([]byte(nil), prefix...), w[:cut]...))
+		l.Auto.Feed(&st, w[cut:], final, nil)
+		if final {
+			return nil, len(w)
+		}
+		return nil, len(w) - l.Auto.Depth(&st)
 	}
 	st := l.Auto.Seed(prefix)
 	ms := l.Auto.Feed(&st, w, final, nil)

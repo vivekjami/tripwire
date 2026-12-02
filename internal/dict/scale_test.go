@@ -94,3 +94,41 @@ func benchFeed(b *testing.B, n int, sparse bool) {
 func BenchmarkFeedDense5k(b *testing.B)  { benchFeed(b, 800, false) }
 func BenchmarkFeedSparse5k(b *testing.B) { benchFeed(b, 5000, true) }
 func BenchmarkFeedSparse1M(b *testing.B) { benchFeed(b, 300000, true) }
+
+// BenchmarkPrefilterAblation measures the prefilter on prose that contains no term: the case it exists for.
+func benchPrefilter(b *testing.B, n int, withFilter bool) {
+	r := rand.New(rand.NewSource(5))
+	const al = "abcdefghijklmnopqrstuvwxyz"
+	ts := make([]Term, n)
+	for i := range ts {
+		l := 6 + r.Intn(9)
+		bb := make([]byte, l)
+		for j := range bb {
+			bb[j] = al[r.Intn(26)]
+		}
+		ts[i] = Term{string(bb), uint32(i)}
+	}
+	a, err := Build(ts, Options{Fold: true, WordBound: true, DenseMaxStates: -1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	pf := NewPrefilter(ts, true)
+	text := make([]byte, 64<<10) // 64 KiB of prose-like text; terms are random letter strings, so none occurs
+	for i := range text {
+		text[i] = "etaoin shrdlu 0123456789.,"[r.Intn(26)]
+	}
+	b.SetBytes(int64(len(text)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if withFilter && !pf.MayMatch(text) {
+			continue
+		}
+		var st State
+		a.Feed(&st, text, true, nil)
+	}
+}
+
+func BenchmarkPrefilterOff300k(b *testing.B) { benchPrefilter(b, 300000, false) }
+func BenchmarkPrefilterOn300k(b *testing.B)  { benchPrefilter(b, 300000, true) }
+func BenchmarkPrefilterOff5k(b *testing.B)   { benchPrefilter(b, 5000, false) }
+func BenchmarkPrefilterOn5k(b *testing.B)    { benchPrefilter(b, 5000, true) }

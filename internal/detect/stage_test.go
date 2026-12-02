@@ -213,3 +213,45 @@ func TestChainedT1ThenLiteralIsSplitInvariant(t *testing.T) {
 		t.Fatalf("bytewise:\n got %s\nwant %s", got, want)
 	}
 }
+
+// A prefilter changes how fast a window is scanned, never what is found or what is held.
+func TestPrefilterNeverChangesResults(t *testing.T) {
+	r := rand.New(rand.NewSource(17))
+	const alpha = "abAB .,_1c"
+	for iter := 0; iter < 1500; iter++ {
+		var terms []dict.Term
+		for i, n := 0, 1+r.Intn(6); i < n; i++ {
+			l := 4 + r.Intn(4)
+			b := make([]byte, l)
+			for j := range b {
+				b[j] = alpha[r.Intn(len(alpha))]
+			}
+			terms = append(terms, dict.Term{Text: string(b), ID: uint32(i)})
+		}
+		o := dict.Options{Fold: iter%2 == 0, WordBound: iter%3 != 0}
+		a, _ := dict.Build(terms, o)
+		pf := dict.NewPrefilter(terms, o.Fold)
+		text := make([]byte, 1+r.Intn(60))
+		for i := range text {
+			text[i] = alpha[r.Intn(len(alpha))]
+		}
+		plain := &LiteralStage{Auto: a}
+		fast := &LiteralStage{Auto: a, Prefilter: pf}
+		for _, cuts := range [][]int{nil, {len(text) / 2}, {1, len(text) / 3, len(text) / 2}} {
+			var c []int
+			for _, x := range cuts {
+				if x > 0 && x < len(text) {
+					c = append(c, x)
+				}
+			}
+			want, _ := runStage(plain, text, c)
+			got, _ := runStage(fast, text, c)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("iter %d cuts %v: prefilter changed the output\n got %q\nwant %q (terms %v text %q)", iter, c, got, want, terms, text)
+			}
+		}
+	}
+	if dict.NewPrefilter([]dict.Term{{Text: "abc"}}, false) != nil {
+		t.Fatal("a prefilter was built for a term shorter than four bytes")
+	}
+}
