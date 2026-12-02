@@ -141,6 +141,18 @@ type Inspect struct {
 	Stages Stages `yaml:"stages"`
 	// Stage3 consults the classifier sidecar for uncertain spans on the request path.
 	Stage3 Stage3 `yaml:"stage3"`
+	// Vault enables the tokenization vault behind the tokenize policy action.
+	Vault Vault `yaml:"vault"`
+}
+
+// Vault configures the in-process tokenization vault. Without it a tokenize rule redacts.
+type Vault struct {
+	Enabled bool `yaml:"enabled"`
+	// MasterKeyFile holds at least 32 random bytes (raw, or 64+ hex characters). Per-tenant and
+	// per-session keys are derived from it; losing it makes every token unredeemable.
+	MasterKeyFile string        `yaml:"master_key_file"`
+	TTL           time.Duration `yaml:"ttl"`             // entry lifetime (default 1h)
+	MaxPerSession int           `yaml:"max_per_session"` // default 4096
 }
 
 // Stage3 configures the classifier sidecar link and the uncertain-band thresholds.

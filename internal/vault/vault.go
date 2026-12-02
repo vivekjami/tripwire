@@ -240,6 +240,28 @@ func (v *Vault) Detokenize(tenant, session, token string) (value []byte, class s
 	return pt, e.class, nil
 }
 
+// Class returns the class of a token for this tenant and session without decrypting the value, so a
+// caller can check authorization before anything is revealed.
+func (v *Vault) Class(tenant, session, token string) (string, error) {
+	sh := v.shardOf(token)
+	sh.mu.Lock()
+	e, ok := sh.m[token]
+	if ok && !v.opt.Now().Before(e.expires) {
+		v.evictLocked(sh, token, e)
+		ok = false
+	}
+	sh.mu.Unlock()
+	if !ok {
+		v.unknown.Add(1)
+		return "", ErrUnknown
+	}
+	if e.tenant != tenant || e.session != session {
+		v.unknown.Add(1)
+		return "", ErrSession
+	}
+	return e.class, nil
+}
+
 func (v *Vault) evictLocked(sh *shard, token string, e *entry) {
 	for i := range e.ct {
 		e.ct[i] = 0

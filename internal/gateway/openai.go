@@ -232,7 +232,7 @@ func (a *chatAPI) serve(w http.ResponseWriter, r *http.Request, pr proto) {
 	// Inspect and rewrite the request BEFORE anything is forwarded: a block or a
 	// redaction has to precede egress (ADR-05).
 	if in := a.s.insp; in.on {
-		var rec decisionLog
+		rec := decisionLog{session: sessionID(r, ag)}
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "model", Name: up.Name, Tier: tierOf(up.Tier)}
 		dr, err := in.inspectDoc(req.Doc, snap, ag, policy.ToModel, dest, &rec)
@@ -342,7 +342,7 @@ func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx conte
 	stateFrom(ctx).markUpstream()
 	if in := a.s.insp; in.on && resp.StatusCode/100 == 2 {
 		ag := AgentFrom(r.Context())
-		var rec decisionLog
+		rec := decisionLog{session: sessionID(r, ag)}
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
 		dr, err := in.inspectDoc(raw, snap, ag, policy.FromModel, dest, &rec)

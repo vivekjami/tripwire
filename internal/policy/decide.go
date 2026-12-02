@@ -1,5 +1,11 @@
 package policy
 
+import (
+	"path"
+
+	"github.com/vivekjami/tripwire/internal/detect"
+)
+
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
@@ -77,6 +83,26 @@ func pick(cands []*crule, in *Input, ci int, includeNonEnforce bool) *crule {
 		}
 	}
 	return best
+}
+
+// CanDetokenize reports whether a tool may receive the real value of a token of class c: some
+// enforced tokenize rule covering the class lists a glob that matches the tool name.
+func (s *Snapshot) CanDetokenize(c detect.Class, tool string) bool {
+	ci := s.tax.IndexOf(c)
+	if ci < 0 {
+		return false
+	}
+	for _, r := range s.rules {
+		if r.action != Tokenize || r.mode != Enforce || !r.classes.Has(ci) {
+			continue
+		}
+		for _, g := range r.detokenizeFor {
+			if ok, _ := path.Match(g, tool); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Decide returns the decision for one detected span. It performs no allocation.

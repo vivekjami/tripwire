@@ -289,7 +289,7 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Inspect and rewrite the request before anything is sent (ADR-05).
 	fwd := body
 	if in := a.s.insp; in.on {
-		var rec decisionLog
+		rec := decisionLog{session: sessionID(r, ag)}
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
 		dr, err := in.inspectData(body, snap, ag, policy.ToTool, dest, &rec, appData{leaves: mcpAppData(body, a.lim)})
@@ -327,6 +327,15 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fwd = injectTraceparent(fwd, r.Header.Get("Traceparent"))
+	}
+	// An authorized tool receives the real value behind a token. This happens after inspection (the
+	// value is never scanned again, so a policy for the tool direction cannot undo it) and, for the
+	// stateless revision, only when no mirrored parameter header would then disagree with the body.
+	if in := a.s.insp; in.on && in.vault != nil && msg.Method == "tools/call" && (rev != mcp.RevStateless || len(paramHeaders(extra)) == 0) {
+		tn, _ := msg.Param("name")
+		if nb, n := in.detokenize(fwd, tn, in.pol.Load(), ag, sessionID(r, ag)); n > 0 {
+			fwd = nb
+		}
 	}
 	if st != nil {
 		st.timer.Mark(obs.StageScan)

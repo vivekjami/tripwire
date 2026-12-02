@@ -280,6 +280,26 @@
             }
           },
           "type": "object"
+        },
+        "vault": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "master_key_file": {
+              "type": "string"
+            },
+            "max_per_session": {
+              "type": "integer"
+            },
+            "ttl": {
+              "description": "Go duration, e.g. 5s",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"

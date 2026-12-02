@@ -19,6 +19,7 @@ import (
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/policy"
+	"github.com/vivekjami/tripwire/internal/vault"
 )
 
 // inspection is the gateway's detection-and-policy machinery (Phase 2).
@@ -34,6 +35,8 @@ type inspection struct {
 	maxMatches int
 	stages     *stageRegistry         // nil when no stage is configured
 	stage3     *stage3                // nil when stage 3 is off
+	vault      *vault.Vault           // nil without a vault
+	detok      *prometheus.CounterVec // result
 	leaks      *prometheus.CounterVec // class
 
 	docs  sync.Pool // *inspect.Doc
@@ -75,6 +78,13 @@ func (s *Server) newInspection() (*inspection, error) {
 	if in.stage3, err = newStage3(c.Inspect.Stage3, m); err != nil {
 		return nil, err
 	}
+	if in.vault, err = newVault(c.Inspect.Vault, m); err != nil {
+		return nil, err
+	}
+	in.detok = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_detokenize_total", Help: "Tokens found in tool-call arguments by result: revealed or denied (the tool may not receive that class)."}, []string{"result"})
+	in.detok.WithLabelValues("revealed")
+	in.detok.WithLabelValues("denied")
+	m.MustRegister(in.detok)
 	for _, cl := range detect.AllClasses() {
 		for _, a := range []string{"allow", "redact", "block"} {
 			in.detections.WithLabelValues(cl.String(), a)
@@ -167,11 +177,22 @@ func tierOf(name string) policy.Tier {
 // decisionLog collects what the policy decided during one request.
 type decisionLog struct {
 	blockRule string
+	session   string // token and lineage scope (see sessionID)
+	approved  bool   // a valid one-time grant covers this call
 }
 
 // decider builds the detector's decision callback for one stream or document.
 func (in *inspection) decider(snap *policy.Snapshot, a *auth.Agent, dir policy.Direction, dest policy.Destination, rec *decisionLog) detect.Decider {
-	return snap.Decider(policy.SpanContext{Agent: in.agentInfo(a), Dir: dir, Dest: dest}, func(d detect.Detection, dec policy.Decision) {
+	sctx := policy.SpanContext{Agent: in.agentInfo(a), Dir: dir, Dest: dest}
+	if rec != nil {
+		sctx.Approved = rec.approved
+		sess := rec.session
+		if sess == "" {
+			sess = "agent:" + a.ID
+		}
+		sctx.Tokenizer = in.tokenizer(a.Tenant, sess)
+	}
+	return snap.Decider(sctx, func(d detect.Detection, dec policy.Decision) {
 		in.detections.WithLabelValues(d.Class.String(), dec.Action.String()).Inc()
 		if dec.Differs() {
 			in.wouldHave.WithLabelValues(d.Class.String()).Inc()

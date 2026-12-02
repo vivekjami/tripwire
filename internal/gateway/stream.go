@@ -151,7 +151,7 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 	if in := a.s.insp; in.on {
 		snap := in.pol.Load()
 		polVer = snap.Version
-		p.rec = &decisionLog{}
+		p.rec = &decisionLog{session: sessionID(r, ag)}
 		dest := policy.Destination{Kind: "user", Name: ag.ID, Tier: policy.TierInternal}
 		declared := declaredTools(req.Doc)
 		icfg := inspect.Config{

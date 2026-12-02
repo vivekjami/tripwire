@@ -36,6 +36,11 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_policy_would_have_total | counter | class | spans a monitor or shadow rule would have handled differently |
 | tw_stage3_total | counter | result | stage-3 (classifier sidecar) consultations: consulted, cached, skipped_budget, unavailable, deadline, overloaded, error |
 | tw_stage3_degraded_total | counter | class | uncertain spans settled by on_uncertain because stage 3 could not be consulted |
+| tw_vault_fallback_total | counter | | tokenize decisions that fell back to redaction because the vault was down or full |
+| tw_token_unknown_total | counter | | tokens presented that the vault does not know or that belong to another session (enumeration or injection signal) |
+| tw_tokens_issued_total | counter | | tokens issued |
+| tw_tokens_revealed_total | counter | | tokens replaced by their real value at tool egress |
+| tw_detokenize_total | counter | result | tokens found in tool-call arguments: revealed or denied (tool not cleared for the class) |
 | tw_stream_leaks_total | counter | class | best-effort (T3) values that had already been emitted in part when they were recognised |
 | tw_inspection_blocks_total | counter | stage (request, response, stream), reason (policy, tool_not_allowed, too_many_matches, bad_event) | requests or streams stopped by inspection |
 | tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |
