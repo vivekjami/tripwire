@@ -3,8 +3,14 @@
 //	twctl approvals list
 //	twctl approvals approve <id> [-why "reason"]
 //	twctl approvals deny    <id> [-why "reason"]
+//	twctl lineage forward|backward -tool NAME [-depth N]   where did a tool's data go / where did a tool's inputs come from
+//	twctl lineage session -session ID                      one session's tags, flows and findings in order
+//	twctl lineage exfil                                    what left toward external destinations, unblocked
+//	twctl lineage injection                                which tool introduced an injection and what left afterwards
+//	twctl lineage tag -tag HEX                             every use of one fingerprint
+//	twctl lineage forget -tenant T -epoch N                cryptographic erasure: retire a fingerprint key epoch
 //
-// It talks to the admin plane (default http://127.0.0.1:9090; -admin or $TW_ADMIN) with the approver's bearer
+// Approvals talk to the admin plane (default http://127.0.0.1:9090; -admin or $TW_ADMIN) with the approver's bearer
 // token ($TW_APPROVER_TOKEN). Lineage queries arrive with the lineage store (Phase 4).
 package main
 
@@ -32,8 +38,11 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	rest := fs.Args()
+	if len(rest) >= 1 && rest[0] == "lineage" {
+		return runLineage(rest[1:], out, errw)
+	}
 	if len(rest) < 2 || rest[0] != "approvals" {
-		fmt.Fprintln(errw, "usage: twctl [-admin URL] [-token T] approvals list | approve <id> | deny <id>")
+		fmt.Fprintln(errw, "usage: twctl [-admin URL] [-token T] approvals list | approve <id> | deny <id>\n       twctl lineage forward|backward|session|exfil|injection|tag|forget ... (twctl lineage -h)")
 		return 2
 	}
 	hc := &http.Client{Timeout: 10 * time.Second}
