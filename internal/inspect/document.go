@@ -34,6 +34,14 @@ type DocParams struct {
 	// Stages are the tenant's Phase-3 stages (dictionary, labels, T3); nil runs T1 only. A change of
 	// Stages.Version changes the cache key.
 	Stages *detect.StageSet
+	// Resolver, when set, runs after detection (and after the cache): stage 3 may confirm or drop
+	// uncertain spans. Its result is never cached.
+	Resolver Resolver
+}
+
+// Resolver settles uncertain detections (stage 3).
+type Resolver interface {
+	Resolve(text []byte, dets []detect.Detection) []detect.Detection
 }
 
 // DocResult is the outcome of inspecting a whole document.
@@ -244,6 +252,10 @@ func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]de
 		key = p.Cache.KeyFor(p.Tenant, stageVer(p), kind, text)
 		if dets, ok := p.Cache.Get(key); ok {
 			res.Hits++
+			if p.Resolver != nil {
+				d.dets = append(d.dets[:0], dets...) // never modify the cache's copy
+				return p.Resolver.Resolve(text, d.dets), true
+			}
 			return dets, true
 		}
 	}
@@ -256,6 +268,9 @@ func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]de
 	d.dets = append(d.dets[:0], d.det.Detect(text)...)
 	if useCache {
 		p.Cache.Put(key, d.dets)
+	}
+	if p.Resolver != nil {
+		d.dets = append(d.dets[:0], p.Resolver.Resolve(text, d.dets)...)
 	}
 	return d.dets, false
 }

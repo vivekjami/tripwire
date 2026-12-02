@@ -33,6 +33,7 @@ type inspection struct {
 	maxHold    time.Duration
 	maxMatches int
 	stages     *stageRegistry         // nil when no stage is configured
+	stage3     *stage3                // nil when stage 3 is off
 	leaks      *prometheus.CounterVec // class
 
 	docs  sync.Pool // *inspect.Doc
@@ -71,6 +72,9 @@ func (s *Server) newInspection() (*inspection, error) {
 	in.polReload = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_policy_reload_total", Help: "Policy load attempts."}, []string{"result"})
 	in.leaks = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_stream_leaks_total", Help: "Best-effort (T3) values that had already been emitted in part when they were recognised, by class."}, []string{"class"})
 	m.MustRegister(in.detections, in.wouldHave, in.blocks, in.cacheOps, in.polReload, in.leaks)
+	if in.stage3, err = newStage3(c.Inspect.Stage3, m); err != nil {
+		return nil, err
+	}
 	for _, cl := range detect.AllClasses() {
 		for _, a := range []string{"allow", "redact", "block"} {
 			in.detections.WithLabelValues(cl.String(), a)
@@ -207,7 +211,7 @@ func (in *inspection) inspectData(body []byte, snap *policy.Snapshot, a *auth.Ag
 	res := d.Inspect(body, sc.Locs, inspect.DocParams{
 		Tenant: a.Tenant, Ver: snap.Version, Cache: in.cache, MaxMatches: in.maxMatches,
 		Decider: in.decider(snap, a, dir, dest, rec), Leaves: ad.leaves, ZeroNumbers: ad.zeroNumbers,
-		Stages: in.stages.get(a.Tenant),
+		Stages: in.stages.get(a.Tenant), Resolver: resolverOrNil(in.stage3),
 	})
 	in.cacheOps.WithLabelValues("hit").Add(float64(res.Hits))
 	in.cacheOps.WithLabelValues("miss").Add(float64(res.Scanned))
@@ -282,4 +286,12 @@ func writeBlocked(w http.ResponseWriter, r *http.Request, status int, code strin
 		Error errBody `json:"error"`
 	}{e})
 	writeJSONBytes(w, status, append(b, '\n'), "")
+}
+
+// resolverOrNil avoids a non-nil interface holding a nil pointer.
+func resolverOrNil(s *stage3) inspect.Resolver {
+	if r := s.resolver(); r != nil {
+		return r
+	}
+	return nil
 }

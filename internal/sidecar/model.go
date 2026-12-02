@@ -105,6 +105,7 @@ func (SecretHeuristic) Card() Card {
 // Predict implements Model.
 func (SecretHeuristic) Predict(items [][]byte, out []float32) {
 	for i, it := range items {
+		it = Token(it)
 		var cnt [256]int
 		var up, lo, dg, sy int
 		for _, c := range it {
@@ -139,4 +140,42 @@ func (SecretHeuristic) Predict(items [][]byte, out []float32) {
 		}
 		out[i] = float32(1 / (1 + math.Exp(-z)))
 	}
+}
+
+// ItemSep separates the left context, the token and the right context in a classifier item:
+// left 0x1f token 0x1f right. An item without separators is all token.
+const ItemSep = 0x1f
+
+// Item builds a classifier item from a token and the text around it.
+func Item(left, tok, right []byte) []byte {
+	if len(left) > 96 {
+		left = left[len(left)-96:]
+	}
+	if len(right) > 32 {
+		right = right[:32]
+	}
+	if len(tok) > 512 {
+		tok = tok[:512]
+	}
+	b := make([]byte, 0, len(left)+len(tok)+len(right)+2)
+	b = append(b, left...)
+	b = append(b, ItemSep)
+	b = append(b, tok...)
+	b = append(b, ItemSep)
+	return append(b, right...)
+}
+
+// Token returns the token part of an item.
+func Token(it []byte) []byte {
+	first := -1
+	for i, c := range it {
+		if c == ItemSep {
+			if first < 0 {
+				first = i
+			} else {
+				return it[first+1 : i]
+			}
+		}
+	}
+	return it
 }

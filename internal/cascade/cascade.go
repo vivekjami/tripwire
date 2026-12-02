@@ -107,6 +107,9 @@ func ParseThresholds(b []byte) (*Thresholds, error) {
 	return &t, nil
 }
 
+// Has reports whether the class has its own thresholds (calibration covers it).
+func (t *Thresholds) Has(class string) bool { _, ok := t.Classes[class]; return ok }
+
 // For returns the thresholds of a class (the default when the class has none).
 func (t *Thresholds) For(class string) Threshold {
 	if th, ok := t.Classes[class]; ok {

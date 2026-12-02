@@ -191,6 +191,34 @@
         "max_matches": {
           "type": "integer"
         },
+        "stage3": {
+          "additionalProperties": false,
+          "properties": {
+            "breaker_cooldown": {
+              "description": "Go duration, e.g. 5s",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+              "type": "string"
+            },
+            "breaker_failures": {
+              "type": "integer"
+            },
+            "budget": {
+              "description": "Go duration, e.g. 5s",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "socket": {
+              "type": "string"
+            },
+            "thresholds_file": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "stages": {
           "additionalProperties": false,
           "properties": {

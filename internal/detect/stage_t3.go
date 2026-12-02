@@ -217,8 +217,8 @@ func (t *T3) keywordSecrets(b []byte, off int, final bool, spans *[]Span, hold f
 		for e > v && (b[e-1] == '.' || b[e-1] == ':') { // sentence punctuation is not part of the value
 			e--
 		}
-		if cl, ok := secretValue(kw, b[v:e]); ok {
-			*spans = append(*spans, Span{Class: cl, Start: v, End: e, Conf: 85})
+		if cl, conf, ok := secretValue(kw, b[v:e]); ok {
+			*spans = append(*spans, Span{Class: cl, Start: v, End: e, Conf: conf})
 		}
 	}
 }
@@ -256,9 +256,12 @@ func keywordBefore(b []byte, k int) string {
 	return ""
 }
 
-func secretValue(kw string, v []byte) (Class, bool) {
+// secretValue judges a value after a keyword. The confidence is graded: a plain value after a strong
+// keyword is uncertain (65), a mixed one is likelier (80), a long high-entropy value after any
+// keyword is near-certain (90). Stage 3 and the thresholds decide what the grades mean.
+func secretValue(kw string, v []byte) (Class, uint8, bool) {
 	if len(v) == 0 || v[0] == '[' || v[0] == '*' || v[0] == '$' || v[0] == '{' || v[0] == '<' || v[0] == '%' {
-		return 0, false // labels, masks, templates
+		return 0, 0, false // labels, masks, templates
 	}
 	low := make([]byte, len(v))
 	for i := range v {
@@ -268,7 +271,7 @@ func secretValue(kw string, v []byte) (Class, bool) {
 		}
 	}
 	if placeholders[string(low)] {
-		return 0, false
+		return 0, 0, false
 	}
 	var up, lo, dg, sy int
 	for _, c := range v {
@@ -293,19 +296,28 @@ func secretValue(kw string, v []byte) (Class, bool) {
 	switch kw {
 	case "aws":
 		if len(v) == 40 && classes >= 3 && ent >= 4.0 {
-			return SecretAWSSecret, true
+			return SecretAWSSecret, 92, true
 		}
-		return 0, false
+		return 0, 0, false
 	case "strong":
 		if len(v) >= 6 && (dg+sy > 0 || up > 0 && lo > 0) {
-			return SecretGeneric, true
+			switch {
+			case len(v) >= 12 && classes >= 3 && ent >= 3.5:
+				return SecretGeneric, 90, true
+			case classes >= 3:
+				return SecretGeneric, 80, true
+			}
+			return SecretGeneric, 65, true
 		}
 	default:
 		if len(v) >= 16 && (ent >= 3.5 || classes >= 3) {
-			return SecretGeneric, true
+			if ent >= 4.2 || classes >= 3 && ent >= 3.8 {
+				return SecretGeneric, 90, true
+			}
+			return SecretGeneric, 70, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // entropy is the Shannon entropy of b in bits per byte.

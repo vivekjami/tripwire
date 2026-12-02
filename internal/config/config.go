@@ -139,6 +139,21 @@ type Inspect struct {
 	// Stages configures the Phase-3 stages: tenant dictionaries, the classification-label phrase
 	// table and the best-effort (T3) detectors. Everything is off unless configured.
 	Stages Stages `yaml:"stages"`
+	// Stage3 consults the classifier sidecar for uncertain spans on the request path.
+	Stage3 Stage3 `yaml:"stage3"`
+}
+
+// Stage3 configures the classifier sidecar link and the uncertain-band thresholds.
+type Stage3 struct {
+	Enabled bool   `yaml:"enabled"`
+	Socket  string `yaml:"socket"` // twclf's Unix socket
+	// ThresholdsFile is the calibration output (tools/calibrate.py). Only classes it lists are put
+	// through the uncertain band; every other class keeps its Phase 2 behaviour.
+	ThresholdsFile string `yaml:"thresholds_file"`
+	// Budget is the most time the request path spends on stage 3 (default 6ms).
+	Budget          time.Duration `yaml:"budget"`
+	BreakerFailures int           `yaml:"breaker_failures"` // consecutive failures that open the breaker (default 5)
+	BreakerCooldown time.Duration `yaml:"breaker_cooldown"` // how long it stays open (default 2s)
 }
 
 // Stages configures dictionaries, labels and T3 detectors.
