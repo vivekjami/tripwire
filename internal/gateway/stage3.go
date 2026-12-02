@@ -41,6 +41,9 @@ func newStage3(c config.Stage3, reg prometheus.Registerer) (*stage3, error) {
 	for _, r := range []string{"consulted", "cached", "skipped_budget", "unavailable", "deadline", "overloaded", "error"} {
 		calls.WithLabelValues(r)
 	}
+	for _, cl := range detect.AllClasses() {
+		degraded.WithLabelValues(cl.String())
+	}
 	reg.MustRegister(calls, degraded)
 	if !c.Enabled {
 		return nil, nil
