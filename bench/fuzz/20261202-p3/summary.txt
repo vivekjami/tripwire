@@ -7,3 +7,5 @@ PASS FuzzLiteralStage: fuzz: elapsed: 10m1s, execs: 9903914 (0/sec), new interes
 == FuzzPIIStage (./internal/detect) for 10m
 PASS FuzzPIIStage: fuzz: elapsed: 10m0s, execs: 8236740 (0/sec), new interesting: 85 (total: 186)
 == FuzzDictState (./internal/dict) for 10m
+PASS FuzzDictState: fuzz: elapsed: 10m0s, execs: 22511650 (0/sec), new interesting: 6 (total: 81)
+== FuzzSidecarProtocol (./internal/sidecar) for 10m
