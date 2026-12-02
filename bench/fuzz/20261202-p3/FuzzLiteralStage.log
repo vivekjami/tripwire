@@ -1,0 +1,17 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/29 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 29/29 completed, now fuzzing with 4 workers
+fuzz: elapsed: 3s, execs: 57109 (19011/sec), new interesting: 1 (total: 30)
+fuzz: elapsed: 6s, execs: 116845 (19936/sec), new interesting: 1 (total: 30)
+fuzz: elapsed: 9s, execs: 176387 (19811/sec), new interesting: 1 (total: 30)
+fuzz: elapsed: 12s, execs: 237868 (20529/sec), new interesting: 1 (total: 30)
+fuzz: elapsed: 15s, execs: 295447 (19169/sec), new interesting: 1 (total: 30)
+fuzz: elapsed: 18s, execs: 345999 (16866/sec), new interesting: 2 (total: 31)
+fuzz: elapsed: 21s, execs: 402101 (18703/sec), new interesting: 3 (total: 32)
+fuzz: elapsed: 24s, execs: 447185 (15033/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 27s, execs: 491541 (14785/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 30s, execs: 557304 (21917/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 33s, execs: 622498 (21698/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 36s, execs: 678125 (18573/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 39s, execs: 752379 (24748/sec), new interesting: 4 (total: 33)
+fuzz: elapsed: 42s, execs: 808196 (18601/sec), new interesting: 5 (total: 34)
+fuzz: elapsed: 45s, execs: 869239 (20360/sec), new interesting: 5 (total: 34)

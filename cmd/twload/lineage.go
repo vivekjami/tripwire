@@ -39,6 +39,8 @@ func lineageProbe(args []string) int {
 		flush   = fs.Duration("flush", 750*time.Millisecond, "flush interval")
 		writers = fs.Int("writers", 2, "writer goroutines / connections")
 		prod    = fs.Int("producers", 4, "producer goroutines")
+		mix     = fs.String("mix", "0:0:0:1", "event mix tag:flow:finding:request (WP4.6: proportional to the measured mix, e.g. 10:30:1:59)")
+		walDir  = fs.String("wal-dir", "", "enable the WAL (spill and audit) under this directory")
 		runID   = fs.String("run-id", "", "run id")
 		out     = fs.String("out", "bench/results", "results root")
 	)
@@ -63,7 +65,15 @@ func lineageProbe(args []string) int {
 		sink = cs
 	}
 	reg := obs.NewRegistry()
-	p := lineage.New(lineage.Config{RingSize: *ring, BatchRows: *batch, FlushEvery: *flush, Writers: *writers, Registry: reg}, sink)
+	p, werr := lineage.NewWithError(lineage.Config{RingSize: *ring, BatchRows: *batch, FlushEvery: *flush, Writers: *writers, Registry: reg, WALDir: *walDir}, sink)
+	if werr != nil {
+		return fail(werr)
+	}
+	var w [4]int
+	if _, err := fmt.Sscanf(*mix, "%d:%d:%d:%d", &w[0], &w[1], &w[2], &w[3]); err != nil || w[0]+w[1]+w[2]+w[3] <= 0 {
+		return fail(fmt.Errorf("-mix must be tag:flow:finding:request, four non-negative integers"))
+	}
+	wsum := w[0] + w[1] + w[2] + w[3]
 	ids := lineage.NewIDGen(1)
 
 	cpu0 := sysutil.CPUSeconds()
@@ -85,11 +95,7 @@ func lineageProbe(args []string) int {
 			for time.Now().Before(deadline) {
 				// open loop with catch-up: emit everything that is due, then sleep
 				for now := time.Now(); !next.After(now); next = next.Add(gap) {
-					e := lineage.NewEvent(lineage.KindRequest)
-					r := &e.Request
-					r.TenantID, r.AgentID, r.Method = "probe", "agent-probe", "POST"
-					r.TS, r.EventID, r.Surface, r.Status = now, ids.Next(), obs.SurfaceChat, 200
-					r.BytesIn, r.BytesOut, r.TTotalAddedUS = 512, 2048, 37
+					e := probeEvent(now, ids, n%wsum, w)
 					if n++; n&1023 == 0 {
 						t0 := time.Now()
 						p.Emit(e)
@@ -168,4 +174,33 @@ func lineageProbe(args []string) int {
 		return 3
 	}
 	return 0
+}
+
+// probeEvent builds one synthetic event of the kind selected by slot within the mix.
+func probeEvent(now time.Time, ids *lineage.IDGen, slot int, w [4]int) *lineage.Event {
+	var tag [16]byte
+	tag[0], tag[1] = byte(slot), byte(slot>>8)
+	switch {
+	case slot < w[0]:
+		e := lineage.NewEvent(lineage.KindTag)
+		e.Tag = lineage.TagEvent{TenantID: "probe", TS: now, EventID: ids.Next(), TagID: tag, KeyEpoch: 1, DataClass: "PCI.PAN", SourceKind: lineage.SourceToolResult,
+			SourceServer: "crm", SourceTool: "get_customer", AgentID: "agent-probe", Confidence: 98}
+		return e
+	case slot < w[0]+w[1]:
+		e := lineage.NewEvent(lineage.KindFlow)
+		e.Flow = lineage.FlowEvent{TenantID: "probe", TS: now, EventID: ids.Next(), TagID: tag, EdgeKind: lineage.EdgeExact, SinkKind: lineage.SinkTool, SinkName: "send_email",
+			SinkTier: "external", Direction: 3, AgentID: "agent-probe", DataClass: "PCI.PAN", Action: lineage.ActRedact, Mode: 1, RuleID: "r1", PolicyVer: 1}
+		return e
+	case slot < w[0]+w[1]+w[2]:
+		e := lineage.NewEvent(lineage.KindFinding)
+		e.Finding = lineage.FindingEvent{TenantID: "probe", TS: now, EventID: ids.Next(), FindingClass: "injection", Detectors: []string{"L1:ignore_previous"}, Score: 90,
+			SourceKind: 1, SourceServer: "web", SourceTool: "fetch", AgentID: "agent-probe"}
+		return e
+	}
+	e := lineage.NewEvent(lineage.KindRequest)
+	r := &e.Request
+	r.TenantID, r.AgentID, r.Method = "probe", "agent-probe", "POST"
+	r.TS, r.EventID, r.Surface, r.Status = now, ids.Next(), obs.SurfaceChat, 200
+	r.BytesIn, r.BytesOut, r.TTotalAddedUS = 512, 2048, 37
+	return e
 }

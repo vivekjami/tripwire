@@ -1,0 +1,100 @@
+{
+  "uid": "tw-inj",
+  "title": "Tripwire: injection provenance",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "tripwire"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_CLICKHOUSE",
+        "type": "datasource",
+        "query": "grafana-clickhouse-datasource"
+      },
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "name": "tenant",
+        "type": "textbox",
+        "label": "tenant",
+        "query": ""
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Which tool introduced an injection, and what left afterwards",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT n.source_server, n.source_tool AS introduced_by, n.finding_class, n.score, f.sink_name AS then_sent_to, f.data_class, f.action FROM tw.finding_events AS n LEFT JOIN tw.flow_events AS f ON n.tenant_id = f.tenant_id AND n.session_id = f.session_id AND f.ts >= n.ts AND f.sink_tier IN ('external','third_party') WHERE n.tenant_id = '${tenant}' AND $__timeFilter(n.ts) ORDER BY n.ts LIMIT 100",
+          "queryType": "table",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Findings by layer (Prometheus)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (layer) (rate(tw_injection_findings_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Sessions flagged (Prometheus)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(tw_injection_flags_total[5m])"
+        }
+      ]
+    }
+  ]
+}

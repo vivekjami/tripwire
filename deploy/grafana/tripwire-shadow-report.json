@@ -1,0 +1,79 @@
+{
+  "uid": "tw-shadow",
+  "title": "Tripwire: shadow and monitor report",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "tripwire"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_CLICKHOUSE",
+        "type": "datasource",
+        "query": "grafana-clickhouse-datasource"
+      },
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "name": "tenant",
+        "type": "textbox",
+        "label": "tenant",
+        "query": ""
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Would-have actions by rule and class",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT rule_id, data_class, would_have, count() AS flows FROM tw.flow_events WHERE tenant_id = '${tenant}' AND $__timeFilter(ts) AND would_have != 'none' GROUP BY rule_id, data_class, would_have ORDER BY flows DESC LIMIT 100",
+          "queryType": "table",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Would-have decisions (Prometheus)",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (class) (rate(tw_policy_would_have_total[5m]))"
+        }
+      ]
+    }
+  ]
+}

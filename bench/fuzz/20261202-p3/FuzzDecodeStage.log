@@ -197,3 +197,9 @@ fuzz: elapsed: 9m42s, execs: 4958931 (6894/sec), new interesting: 478 (total: 75
 fuzz: elapsed: 9m45s, execs: 4979360 (6810/sec), new interesting: 478 (total: 753)
 fuzz: elapsed: 9m48s, execs: 5003238 (7960/sec), new interesting: 479 (total: 754)
 fuzz: elapsed: 9m51s, execs: 5029452 (8707/sec), new interesting: 479 (total: 754)
+fuzz: elapsed: 9m54s, execs: 5043261 (4616/sec), new interesting: 479 (total: 754)
+fuzz: elapsed: 9m57s, execs: 5054367 (3705/sec), new interesting: 481 (total: 756)
+fuzz: elapsed: 10m0s, execs: 5070926 (5520/sec), new interesting: 482 (total: 757)
+fuzz: elapsed: 10m1s, execs: 5070926 (0/sec), new interesting: 482 (total: 757)
+PASS
+ok  	github.com/vivekjami/tripwire/internal/detect	601.103s

@@ -1,0 +1,104 @@
+{
+  "uid": "tw-flow",
+  "title": "Tripwire: sensitive-flow overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "tripwire"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_CLICKHOUSE",
+        "type": "datasource",
+        "query": "grafana-clickhouse-datasource"
+      },
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "name": "tenant",
+        "type": "textbox",
+        "label": "tenant",
+        "query": ""
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "What left toward external destinations (not blocked)",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT sink_name AS destination, sink_tier, data_class, action, count() AS flows FROM tw.flow_events WHERE tenant_id = '${tenant}' AND $__timeFilter(ts) AND sink_tier IN ('external','third_party') AND action != 'block' GROUP BY destination, sink_tier, data_class, action ORDER BY flows DESC LIMIT 50",
+          "queryType": "table",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Flows per class over time",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT $__timeInterval(ts) AS t, data_class, count() AS flows FROM tw.flow_events WHERE tenant_id = '${tenant}' AND $__timeFilter(ts) GROUP BY t, data_class ORDER BY t",
+          "queryType": "timeseries",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Blocked and approval-required flows",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT $__timeInterval(ts) AS t, action, count() AS flows FROM tw.flow_events WHERE tenant_id = '${tenant}' AND $__timeFilter(ts) AND action IN ('block','require_approval') GROUP BY t, action ORDER BY t",
+          "queryType": "timeseries",
+          "format": 0
+        }
+      ]
+    }
+  ]
+}
