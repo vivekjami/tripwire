@@ -23,8 +23,33 @@ const (
 	SecretAnthropic
 	SecretJWT
 	SecretPrivateKey
+
+	// Stage classes (Phase 3): found by the chained stages (stage*.go), not by T1.
+	SecretURLCred
+	SecretGeneric
+	SecretAWSSecret
+	GOVINPAN
+	PIIEmail
+	PIIPhone
+	PIIName
+	PIIAddress
+	PIIOrg
+	CustomDict
+	LabelConfidential
 	numClasses
 )
+
+// firstStageClass is the first class that T1 never reports.
+const firstStageClass = SecretURLCred
+
+// T1Classes lists the classes the structural scanner reports.
+func T1Classes() []Class {
+	var out []Class
+	for c := Class(1); c < firstStageClass; c++ {
+		out = append(out, c)
+	}
+	return out
+}
 
 var classNames = [numClasses]string{
 	ClassNone: "NONE", PCIPAN: "PCI.PAN", PCICVV: "PCI.CVV", PCIExpiry: "PCI.EXPIRY", FINIBAN: "FIN.IBAN",
@@ -32,6 +57,9 @@ var classNames = [numClasses]string{
 	SecretAWSAccessKey: "SECRET.AWS_ACCESS_KEY", SecretGitHubToken: "SECRET.GITHUB_TOKEN", SecretSlack: "SECRET.SLACK",
 	SecretStripe: "SECRET.STRIPE", SecretGoogleAPI: "SECRET.GOOGLE_API", SecretOpenAI: "SECRET.OPENAI",
 	SecretAnthropic: "SECRET.ANTHROPIC", SecretJWT: "SECRET.JWT", SecretPrivateKey: "SECRET.PRIVATE_KEY",
+	SecretURLCred: "SECRET.URL_CRED", SecretGeneric: "SECRET.GENERIC", SecretAWSSecret: "SECRET.AWS_SECRET",
+	GOVINPAN: "GOV.IN_PAN", PIIEmail: "PII.CONTACT.EMAIL", PIIPhone: "PII.CONTACT.PHONE", PIIName: "PII.NAME",
+	PIIAddress: "PII.ADDRESS", PIIOrg: "PII.ORG", CustomDict: "CUSTOM.DICT", LabelConfidential: "LABEL.CONFIDENTIAL",
 }
 
 // String returns the dotted class name.

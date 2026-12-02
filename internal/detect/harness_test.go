@@ -199,7 +199,7 @@ func TestGoldenCountAndCoverage(t *testing.T) {
 			hits[x.Class]++
 		}
 	}
-	for _, c := range AllClasses() {
+	for _, c := range T1Classes() {
 		if hits[c] == 0 {
 			t.Errorf("no golden string produces a %s detection", c)
 		}

@@ -114,6 +114,29 @@ type Stream struct {
 
 	// HeldMax is the largest number of bytes ever held back after a Feed.
 	HeldMax int
+
+	chain   *StageStream // optional later stage: this stream's output is its input
+	scratch []byte
+}
+
+// Chain makes c the next stage: everything this stream emits goes through it. OnEmit then sees
+// the chain's output, which is what the caller finally emits. Pass nil to remove it.
+func (s *Stream) Chain(c *StageStream) { s.chain = c }
+
+// StageDets returns the chained stage's detections (offsets into the stage's input).
+func (s *Stream) StageDets() []Detection {
+	if s.chain == nil {
+		return nil
+	}
+	return s.chain.Dets
+}
+
+// StageLeaks returns the chained stage's T3 leaks.
+func (s *Stream) StageLeaks() []Leak {
+	if s.chain == nil {
+		return nil
+	}
+	return s.chain.Leaks
 }
 
 type blockState struct {
@@ -129,6 +152,9 @@ func NewStream(dec Decider) *Stream { return &Stream{dec: dec} }
 // Reset clears all state so the Stream can be reused for a new text.
 func (s *Stream) Reset(dec Decider) {
 	s.dec = dec
+	if s.chain != nil {
+		s.chain.Reset(s.chain.dec)
+	}
 	s.pending, s.Dets = s.pending[:0], s.Dets[:0]
 	s.sc.Restore(State{})
 	s.base, s.inBlock, s.blocked, s.HeldMax = 0, false, false, 0
@@ -187,7 +213,7 @@ func (s *Stream) Flush(out []byte) ([]byte, error) {
 	if s.inBlock { // an unterminated private-key block: it ends where the text ends
 		s.endBlock(s.base)
 	}
-	return out, nil
+	return s.flushChain(out, true)
 }
 
 // ForceResolve implements the max-hold timer. It releases what can no longer matter and
@@ -209,10 +235,21 @@ func (s *Stream) ForceResolve(out []byte) ([]byte, error) {
 	s.sc.w.force = true
 	out, err := s.drain(out, true)
 	s.sc.w.force = false
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return s.flushChain(out, false)
 }
 
 func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
+	out, err := s.drain1(out, final)
+	if err == nil && s.blocked {
+		err = ErrBlocked
+	}
+	return out, err
+}
+
+func (s *Stream) drain1(out []byte, final bool) ([]byte, error) {
 	for {
 		if s.inBlock {
 			if len(s.pending) == 0 {
@@ -242,9 +279,8 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				if dec.Replacement != nil {
 					out = s.put(out, dec.Replacement)
 				} else {
-					n := len(out)
-					out = RenderReplacement(out, d.Class, dec.Style, s.pending[d.Start:d.End])
-					s.notify(out[n:])
+					s.scratch = RenderReplacement(s.scratch[:0], d.Class, dec.Style, s.pending[d.Start:d.End])
+					out = s.put(out, s.scratch)
 				}
 				if tr := s.sc.w.trunc; tr.ok && tr.end == d.End && tr.remain > 0 {
 					tc := tr
@@ -272,9 +308,8 @@ func (s *Stream) drain(out []byte, final bool) ([]byte, error) {
 				if dec.Replacement != nil {
 					out = s.put(out, dec.Replacement)
 				} else {
-					n := len(out)
-					out = RenderReplacement(out, SecretPrivateKey, dec.Style, nil)
-					s.notify(out[n:])
+					s.scratch = RenderReplacement(s.scratch[:0], SecretPrivateKey, dec.Style, nil)
+					out = s.put(out, s.scratch)
 				}
 				s.inBlock = true
 				s.blk = blockState{start: s.base, hdrEnd: s.base + hdr, tail: s.blk.tail[:0]}
@@ -304,9 +339,44 @@ func (s *Stream) put(out, p []byte) []byte {
 	if len(p) == 0 {
 		return out
 	}
+	if s.chain != nil {
+		n := len(out)
+		var err error
+		out, err = s.chain.Feed(p, out)
+		if err != nil {
+			s.blocked = true
+		}
+		s.notify(out[n:])
+		return out
+	}
 	out = append(out, p...)
 	s.notify(p)
 	return out
+}
+
+// flushChain ends or releases the chained stage and emits what it holds.
+func (s *Stream) flushChain(out []byte, final bool) ([]byte, error) {
+	if s.chain == nil {
+		if s.blocked {
+			return out, ErrBlocked
+		}
+		return out, nil
+	}
+	n := len(out)
+	var err error
+	if final {
+		out, err = s.chain.Flush(out)
+	} else {
+		out, err = s.chain.Release(out)
+	}
+	s.notify(out[n:])
+	if err != nil {
+		s.blocked = true
+	}
+	if s.blocked {
+		return out, ErrBlocked
+	}
+	return out, nil
 }
 
 func (s *Stream) notify(p []byte) {

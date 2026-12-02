@@ -77,6 +77,7 @@ type Automaton struct {
 	outStart []int32
 	outs     []output
 	dlink    []int32 // -1 = none
+	depth    []uint8 // length of the path to each state (<= MaxTermLen)
 
 	maxLen int
 	nTerms int
@@ -255,15 +256,18 @@ func Build(terms []Term, opts Options) (*Automaton, error) {
 	// Failure links by BFS (shallower states first).
 	a.fail = make([]int32, S)
 	a.dlink = make([]int32, S)
+	a.depth = make([]uint8, S)
 	order := make([]int32, 0, S)
 	for e := a.edgeStart[0]; e < a.edgeStart[1]; e++ {
 		a.rootNext[a.edgeC[e]] = a.edgeTo[e]
+		a.depth[a.edgeTo[e]] = 1
 		order = append(order, a.edgeTo[e])
 	}
 	for qi := 0; qi < len(order); qi++ {
 		s := order[qi]
 		for e := a.edgeStart[s]; e < a.edgeStart[s+1]; e++ {
 			c, t := a.edgeC[e], a.edgeTo[e]
+			a.depth[t] = a.depth[s] + 1
 			f := a.fail[s]
 			for {
 				if x, ok := a.edge(f, c); ok {
@@ -371,7 +375,7 @@ func (a *Automaton) Dense() bool { return a.dense != nil }
 // Bytes estimates the heap held by the tables.
 func (a *Automaton) Bytes() int {
 	return len(a.dense)*4 + len(a.edgeStart)*4 + len(a.edgeC) + len(a.edgeTo)*4 +
-		len(a.fail)*4 + len(a.dlink)*4 + len(a.outStart)*4 + len(a.outs)*8
+		len(a.fail)*4 + len(a.dlink)*4 + len(a.depth) + len(a.outStart)*4 + len(a.outs)*8
 }
 
 // State is the resumable matcher state: the automaton state, the stream
@@ -403,6 +407,23 @@ func (st State) Clone() State {
 // in progress or a match awaits its right boundary. T2 hold-back holds only
 // while this is true.
 func (a *Automaton) InTerm(st *State) bool { return st.s != 0 || len(st.pending) > 0 }
+
+// Depth is the number of most recent bytes that may still be the start of a term: the
+// longest suffix of the text so far that is a prefix of some term. Everything older can
+// no longer take part in a match.
+func (a *Automaton) Depth(st *State) int { return int(a.depth[st.s]) }
+
+// PendingFrom returns the smallest start offset among matches that await their right
+// word boundary, or -1 when there are none.
+func (st *State) PendingFrom() int64 {
+	m := int64(-1)
+	for _, p := range st.pending {
+		if m < 0 || p.start < m {
+			m = p.start
+		}
+	}
+	return m
+}
 
 func (a *Automaton) step(s int32, c uint8) int32 {
 	if a.dense != nil {
@@ -534,4 +555,19 @@ func (a *Automaton) UnmarshalState(b []byte) (State, error) {
 		return st, bad
 	}
 	return st, nil
+}
+
+// Seed returns a State positioned after prefix, at the root, without reporting matches in
+// prefix. A scan that restarts from a held boundary uses it so the word-boundary check at the
+// first byte sees the byte before it.
+func (a *Automaton) Seed(prefix []byte) State {
+	var st State
+	if len(prefix) > ringSize {
+		prefix = prefix[len(prefix)-ringSize:]
+	}
+	for _, b := range prefix {
+		st.ring[st.pos&(ringSize-1)] = b
+		st.pos++
+	}
+	return st
 }
