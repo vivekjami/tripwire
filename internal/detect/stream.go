@@ -142,7 +142,11 @@ type Stream struct {
 	// HeldMax is the largest number of bytes ever held back after a Feed.
 	HeldMax int
 
-	chain   *StageStream // optional later stage: this stream's output is its input
+	chain *StageStream // optional later stage: this stream's output is its input
+	// Emitted counts the bytes this stream (and its chained stages) has released so far. The caller compares it between
+	// calls to see whether the held region has moved on (so a text always holding "the last word" is not mistaken for
+	// one that has been held for a long time).
+	Emitted int
 	scratch []byte
 }
 
@@ -184,6 +188,7 @@ func (s *Stream) Reset(dec Decider) {
 	if s.chain != nil {
 		s.chain.Reset(dec)
 	}
+	s.Emitted = 0
 	s.pending, s.Dets = s.pending[:0], s.Dets[:0]
 	s.sc.Restore(State{})
 	s.base, s.inBlock, s.blocked, s.HeldMax = 0, false, false, 0
@@ -380,10 +385,12 @@ func (s *Stream) put(out, p []byte) []byte {
 		if err != nil {
 			s.blocked = true
 		}
+		s.Emitted += len(out) - n
 		s.notify(out[n:])
 		return out
 	}
 	out = append(out, p...)
+	s.Emitted += len(p)
 	s.notify(p)
 	return out
 }
@@ -403,6 +410,7 @@ func (s *Stream) flushChain(out []byte, final bool) ([]byte, error) {
 	} else {
 		out, err = s.chain.Release(out)
 	}
+	s.Emitted += len(out) - n
 	s.notify(out[n:])
 	if err != nil {
 		s.blocked = true

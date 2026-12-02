@@ -1,0 +1,6 @@
+    eval_test.go:231: chat (full cascade): 20000 streams, 47714 injected values map[FIN.IBAN:5288 GOV.IN_AADHAAR:5268 GOV.US_SSN:5085 PCI.PAN:5376 SECRET.AWS_ACCESS_KEY:5337 SECRET.GITHUB_TOKEN:5346 SECRET.GOOGLE_API:5181 SECRET.SLACK:5399 SECRET.STRIPE:5434], leaked 0, altered 0, failed map[]
+    eval_test.go:231: responses (full cascade): 20000 streams, 47714 injected values map[FIN.IBAN:5288 GOV.IN_AADHAAR:5268 GOV.US_SSN:5085 PCI.PAN:5376 SECRET.AWS_ACCESS_KEY:5337 SECRET.GITHUB_TOKEN:5346 SECRET.GOOGLE_API:5181 SECRET.SLACK:5399 SECRET.STRIPE:5434], leaked 0, altered 0, failed map[]
+--- PASS: TestEvalFullCascadeZeroLeakZeroAlteration (60.71s)
+    --- PASS: TestEvalFullCascadeZeroLeakZeroAlteration/chat (27.84s)
+    --- PASS: TestEvalFullCascadeZeroLeakZeroAlteration/responses (32.86s)
+ok  	github.com/vivekjami/tripwire/internal/gateway	60.744s

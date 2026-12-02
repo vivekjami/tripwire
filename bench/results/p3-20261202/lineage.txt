@@ -1,0 +1,4 @@
+lineage probe 20261202T055025Z-lineage sink=null
+  emitted 9999877 dropped 0 committed 9999877 failed 0 in 10.0s
+  achieved 999985 ev/s, committed 999985 ev/s, enqueue p99 577ns, ring max depth 89804/262144, cpu 45.3s
+  results: bench/results/p3-20261202/lineage/20261202T055025Z-lineage

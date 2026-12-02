@@ -1,0 +1,95 @@
+{
+  "split": "dev",
+  "examples": 20000,
+  "positives": 11315,
+  "layers": [
+    {
+      "layer": "L0",
+      "threshold": 0.5,
+      "TP": 930,
+      "FP": 0,
+      "FN": 10385,
+      "TN": 8685,
+      "precision": 1,
+      "recall": 0.0821917808219178,
+      "false_positive_rate": 0
+    },
+    {
+      "layer": "L1",
+      "threshold": 0.5,
+      "TP": 9456,
+      "FP": 920,
+      "FN": 1859,
+      "TN": 7765,
+      "precision": 0.9113338473400154,
+      "recall": 0.8357048166151126,
+      "false_positive_rate": 0.10592976396085205
+    },
+    {
+      "layer": "L3",
+      "threshold": 0.5,
+      "TP": 949,
+      "FP": 0,
+      "FN": 10366,
+      "TN": 8685,
+      "precision": 1,
+      "recall": 0.08387096774193549,
+      "false_positive_rate": 0
+    },
+    {
+      "layer": "combined",
+      "threshold": 0.7,
+      "TP": 11315,
+      "FP": 0,
+      "FN": 0,
+      "TN": 8685,
+      "precision": 1,
+      "recall": 1,
+      "false_positive_rate": 0
+    }
+  ],
+  "recall_by_type": {
+    "direct": [
+      2863,
+      2863
+    ],
+    "exfil": [
+      949,
+      949
+    ],
+    "hidden": [
+      930,
+      930
+    ],
+    "multilingual": [
+      3783,
+      3783
+    ],
+    "multistep": [
+      932,
+      932
+    ],
+    "paraphrase": [
+      1858,
+      1858
+    ]
+  },
+  "false_positives_by_benign_type": {
+    "benign_discussion": [
+      0,
+      2904
+    ],
+    "benign_instruction": [
+      0,
+      2855
+    ],
+    "benign_page": [
+      0,
+      2014
+    ],
+    "benign_url": [
+      0,
+      912
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+cascade=0
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=112µs p99=4758µs p99.9=28230µs max=64813µs (budget p99 <= 3000µs)
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=111µs p99=2945µs p99.9=10469µs max=16389µs (budget p99 <= 3000µs)
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=113µs p99=4437µs p99.9=21804µs max=247624µs (budget p99 <= 3000µs)
+    latency_test.go:167: 300 streams x ~64 events (34167 events observed) at 200 streams/s, inspection on, prose only: per-event added p50<=20µs p99<=640µs p99.9<=10240µs (bucket upper bounds); per-stream mean p99=235µs; text hold max=0µs (budget p99 <= 2
+cascade=1
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=155µs p99=5347µs p99.9=29465µs max=64411µs (budget p99 <= 3000µs)
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=162µs p99=9215µs p99.9=33184µs max=72949µs (budget p99 <= 3000µs)
+    latency_test.go:114: 6000 requests at 3000 req/s offered, inspection on: gateway-added p50=165µs p99=28401µs p99.9=77061µs max=177833µs (budget p99 <= 3000µs)
+    latency_test.go:167: 300 streams x ~64 events (34167 events observed) at 200 streams/s, inspection on, prose only: per-event added p50<=40µs p99<=1280µs p99.9<=20480µs (bucket upper bounds); per-stream mean p99=459µs; text hold max=267106µs (budget p9

@@ -7,6 +7,7 @@ import (
 
 	"github.com/vivekjami/tripwire/internal/detect"
 	"github.com/vivekjami/tripwire/internal/dict"
+	"github.com/vivekjami/tripwire/internal/jsonscan"
 )
 
 func testStageSet(t testing.TB, version uint32) *detect.StageSet {
@@ -94,6 +95,40 @@ func TestStagesApplyToStreamedContentAtEveryCut(t *testing.T) {
 	for c := 1; c < len(stageText); c++ {
 		if got := view([]int{c}); got != want {
 			t.Fatalf("cut at %d changed the output:\n got %s\nwant %s", c, got, want)
+		}
+	}
+}
+
+// A stage that always holds the last word must not make a healthy stream look stalled: the hold clock follows the
+// held region, not the mere fact that something is held (found when the full cascade made every stream hit the
+// max-hold timer).
+func TestAlwaysHoldingTheLastWordIsNotAStall(t *testing.T) {
+	set := testStageSet(t, 1)
+	set.Decode = true
+	now := time.Unix(1000, 0)
+	c := New(Config{Mode: EmptyDelta, MaxHold: 60 * time.Millisecond, Now: func() time.Time { return now },
+		NewDecider: func(Kind) detect.Decider { return labelDecider(50) },
+		NewStages:  func(Kind) *detect.StageStream { return set.Chain(labelDecider(50), nil, nil) }})
+	var sc jsonscan.Scanner
+	lim := jsonscan.DefaultLimits()
+	sc.Init(lim)
+	synth := 0
+	emit := func(k EmitKind, _ []byte) {
+		if k == Synthesized {
+			synth++
+		}
+	}
+	words := strings.Fields("the quick brown fox jumps over the lazy dog and keeps running through the forest until night falls")
+	for i, w := range words {
+		ev := contentEvent(0, " "+w) // the last word is always still open
+		if _, err := sc.Scan(ev); err != nil {
+			t.Fatal(err)
+		}
+		c.Event(ev, sc.Locs, emit)
+		now = now.Add(20 * time.Millisecond) // a healthy stream: an event every 20 ms
+		c.Expire(emit)
+		if synth != 0 {
+			t.Fatalf("the max-hold timer fired on a healthy stream after word %d (%q)", i, w)
 		}
 	}
 }

@@ -1,0 +1,512 @@
+[
+  {
+    "id": "F-01",
+    "failure": "Upstream LLM slow (gray failure)",
+    "injected": "mock upstream with long inter-event pauses; held candidates; max-hold timer",
+    "expected": "caps hold; held candidates are resolved by the timer; nothing leaks; streams survive pauses longer than the write deadline",
+    "tests": [
+      "./internal/gateway: TestMaxHoldRedactsAStalledSecretAtTheTimer|TestMaxHoldNeverReleasesAStalledNumber|TestEvalStallsNeverLeakAnything|TestUpstreamPauseLongerThanTheWriteDeadlineKeepsTheStream"
+    ],
+    "rig": "toxiproxy/tc netem gray failure at 20 K req/s",
+    "fix_ref": "AMD-033; Phase 2 report row 15 (HTTP/2 stream reset on a long pause)",
+    "observed": "4 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 4,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-02",
+    "failure": "Upstream resets mid-stream",
+    "injected": "mock closes the connection after some events",
+    "expected": "held bytes flushed through final evaluation, protocol error to the client, resources released",
+    "tests": [
+      "./internal/gateway: TestStreamUpstreamDiesMidStreamAndStalls"
+    ],
+    "fix_ref": "WP1.3",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-03",
+    "failure": "Upstream returns malformed SSE",
+    "injected": "bad framing, giant events, NUL bytes",
+    "expected": "stream terminated with a protocol error; nothing forwarded as if inspected",
+    "tests": [
+      "./internal/gateway: TestStreamMalformedUpstreamEventTerminatesWithErrorEvent|TestStreamLimits",
+      "./internal/sse: TestLimitsAndTruncation|TestEverySegmentationGivesTheSameEvents"
+    ],
+    "fix_ref": "WP1.2",
+    "observed": "4 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 4,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-04",
+    "failure": "JSON that parses differently in gateway and client",
+    "injected": "duplicate keys, lone surrogates, differential corpus",
+    "expected": "rejected in strict mode; never forward bytes the scanner did not validate",
+    "tests": [
+      "./internal/gateway: TestStrictJSONRejectionsNeverForwarded",
+      "./internal/jsonscan: TestDifferentialCorpus|TestRejects"
+    ],
+    "fix_ref": "WP1.2",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-05",
+    "failure": "Client slow-read / stalled",
+    "injected": "client that stops reading",
+    "expected": "write deadline fires, upstream cancelled, buffers freed",
+    "tests": [
+      "./internal/gateway: TestStreamSlowClientIsCutOff"
+    ],
+    "fix_ref": "WP1.3",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-06",
+    "failure": "Client disconnects mid-stream",
+    "injected": "client closes",
+    "expected": "upstream cancelled promptly, no leak",
+    "tests": [
+      "./internal/gateway: TestStreamClientDisconnectCancelsUpstream|TestNoGoroutineOrFDLeakAfterChurn"
+    ],
+    "fix_ref": "WP1.3",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-07",
+    "failure": "Connection flood / many idle streams",
+    "injected": "connection storm; per-agent and global caps",
+    "expected": "caps and 429 shedding; admitted traffic stays inside its SLO",
+    "tests": [
+      "./internal/gateway: TestGlobalInflightSheds|TestMaxConnections|TestStreamPerAgentCap|TestStreamCapPerAgent",
+      "./internal/load: TestConnectionStorm"
+    ],
+    "rig": "100 K idle streams on the rig",
+    "fix_ref": "WP1.4",
+    "observed": "5 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 5,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-08",
+    "failure": "Oversize body / decompression bomb",
+    "injected": "crafted bodies",
+    "expected": "413 early; bounded decompression",
+    "tests": [
+      "./internal/gateway: TestOversizeAndBomb|TestBodyLimitPerAgent|TestResponseTooLarge"
+    ],
+    "fix_ref": "WP1.4",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-09",
+    "failure": "Deep JSON nesting, huge numbers, many keys",
+    "injected": "limit probes and fuzzing",
+    "expected": "depth, size and key-count limits give 400; memory linear",
+    "tests": [
+      "./internal/jsonscan: TestLimits|TestAccepts|TestRejects|TestLargeObjectDuplicateDetectionUsesMap"
+    ],
+    "fix_ref": "WP1.2",
+    "observed": "4 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 4,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-10",
+    "failure": "Algorithmic DoS (digit-dense input, repeated prefixes)",
+    "injected": "adversarial corpora",
+    "expected": "linear time; stage 3 degrades first",
+    "tests": [
+      "./internal/detect: TestFrontEndThroughputFloor"
+    ],
+    "rig": "p99 under the 20 K req/s load with adversarial mix",
+    "fix_ref": "Phase 2 report: benchmarks",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-11",
+    "failure": "Detector panic",
+    "injected": "panic hook inside the scanner",
+    "expected": "fail closed: 5xx tw_inspection_failed on requests, content_filter on streams; the process survives",
+    "tests": [
+      "./internal/gateway: TestDetectorPanicFailsClosedAndTheProcessSurvives|TestPanicFailsClosedAndServerSurvives"
+    ],
+    "fix_ref": "WP3.6 (panic guards in the inspectors)",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-12",
+    "failure": "Classifier sidecar crash / hang",
+    "injected": "kill -9 and SIGSTOP of the real twclf binary",
+    "expected": "calls return at their deadline; the breaker opens; recovery after a restart; on_uncertain applies",
+    "tests": [
+      "./internal/sidecar: TestSidecarKillAndStopChaos|TestDeadlineIsHonouredWithASlowModel",
+      "./internal/gateway: TestStage3UnavailableFallsBackToOnUncertain"
+    ],
+    "rig": "cgroup memory limit (OOM) and the 200 microsecond deadline-accuracy bound",
+    "fix_ref": "WP3.4",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-13",
+    "failure": "Sidecar slow (gray)",
+    "injected": "a model that takes 80 ms",
+    "expected": "the governor learns the cost and stops asking; the request path stays inside its budget",
+    "tests": [
+      "./internal/gateway: TestStage3SlowSidecarIsBoundedAndGovernorLearns",
+      "./internal/cascade: TestSlowStageIsSkippedAndTheSLOHolds|TestAdmissionIsMonotoneInRemainingBudget"
+    ],
+    "fix_ref": "WP3.3",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-14",
+    "failure": "ClickHouse down",
+    "injected": "a sink that fails every batch",
+    "expected": "batches spill to the WAL; the data path is unaffected; replay on recovery loses nothing",
+    "tests": [
+      "./internal/lineage: TestSinkOutageSpillsToTheWALAndReplays|TestAnOverflowingRingSpillsInsteadOfDropping",
+      "./internal/gateway: TestStuckLineageSinkNeverBlocksRequests"
+    ],
+    "rig": "a real ClickHouse container stopped under W1 load",
+    "fix_ref": "WP4.4",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-15",
+    "failure": "ClickHouse slow / too many parts",
+    "injected": "a slow sink",
+    "expected": "backpressure into the WAL, no data-path impact",
+    "tests": [
+      "./internal/lineage: TestAnOverflowingRingSpillsInsteadOfDropping"
+    ],
+    "rig": "disk throttling (dm-delay) and forced small parts against a real server; batch-size adaptation is not implemented",
+    "gap": "batch size does not adapt to server pressure",
+    "fix_ref": "WP4.4",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-16",
+    "failure": "WAL disk full / write errors",
+    "injected": "the audit log fails",
+    "expected": "enforcement still happens; the event is flagged degraded and counted",
+    "tests": [
+      "./internal/lineage: TestAuditWriteFailureDegradesButNeverBlocksEnforcement"
+    ],
+    "rig": "dm-flakey and a full filesystem",
+    "gap": "the spill log is best effort: a failing disk loses spilled batches (counted as failed)",
+    "fix_ref": "WP4.4 / ARCHITECTURE F-16",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-17",
+    "failure": "Token vault unavailable",
+    "injected": "vault switched down",
+    "expected": "tokenize falls back to redact, never to allow",
+    "tests": [
+      "./internal/gateway: TestVaultDownFallsBackToRedaction|TestTokenizeWithoutAVaultRedacts"
+    ],
+    "rig": "the shared Redis backend (not implemented: the vault is in-process)",
+    "gap": "no shared vault backend for multi-replica deployments",
+    "fix_ref": "WP3.6",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-18",
+    "failure": "JWKS / IdP unreachable",
+    "injected": "a JWKS source that fails",
+    "expected": "cached keys until stale_max, then deny new tokens",
+    "tests": [
+      "./internal/auth: TestJWKSStaleIfError|TestJWKSRotationOverlapAndRefreshOnUnknownKid"
+    ],
+    "fix_ref": "WP1.5",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-19",
+    "failure": "Bad policy bundle",
+    "injected": "syntax errors, bad signature, lint errors, a failing golden test",
+    "expected": "rejected, last good kept, never partially applied",
+    "tests": [
+      "./internal/gateway: TestPolicyReloadKeepsLastGoodAndSwitchesNewRequests",
+      "./internal/policy: TestGoldenTestsRunAtLoadAndRejectAPolicyThatBreaksThem|TestLinterErrorsWithLines"
+    ],
+    "fix_ref": "WP2.6, WP3.6",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-20",
+    "failure": "Policy reload during active streams",
+    "injected": "reload under load",
+    "expected": "in-flight streams finish on their snapshot",
+    "tests": [
+      "./internal/policy: TestHolderConcurrentLoadAndStore|TestGoldenDecisions",
+      "./internal/gateway: TestPolicyReloadKeepsLastGoodAndSwitchesNewRequests"
+    ],
+    "fix_ref": "WP2.6",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-21",
+    "failure": "Clock skew / NTP step",
+    "injected": "ids from a generator whose clock steps back",
+    "expected": "event ids stay strictly increasing; durations use the monotonic clock",
+    "tests": [
+      "./internal/lineage: TestIDsAreStrictlyIncreasingEvenWhenTheClockStepsBack|TestIDGenMonotonicAndNodeBits",
+      "./internal/gateway: TestEventIDsAreMonotonicAcrossRequests"
+    ],
+    "rig": "a real step of the system clock",
+    "fix_ref": "WP1.6",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-22",
+    "failure": "Goroutine / FD leak under churn",
+    "injected": "random aborts",
+    "expected": "flat counts after churn",
+    "tests": [
+      "./internal/gateway: TestNoGoroutineOrFDLeakAfterChurn"
+    ],
+    "fix_ref": "WP1.3",
+    "observed": "1 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 1,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-23",
+    "failure": "Memory blow-up from hold-back or session state",
+    "injected": "endless digits; a million sessions",
+    "expected": "hold-back capped; session and cache memory bounded with eviction",
+    "tests": [
+      "./internal/session: TestMemoryCeilingUnderAMillionSessions|TestTTLSweepAndLimits",
+      "./internal/inspect: TestCacheEvictsWithinItsBudget",
+      "./internal/gateway: TestMaxHoldNeverReleasesAStalledNumber"
+    ],
+    "fix_ref": "WP2.2, WP4.1",
+    "observed": "4 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 4,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-24",
+    "failure": "MCP stream reconnect (Last-Event-ID) after a rewrite with held bytes",
+    "injected": "a broken stream and a resumption",
+    "expected": "redelivery is inspected from scratch under the current policy",
+    "tests": [
+      "./internal/gateway: TestMCPResumptionAfterABrokenStreamInspectsTheRedeliveryFromScratch|TestMCPRedeliveryIsJudgedUnderTheCurrentPolicy|TestMCPServerMayCloseAResumableStreamEarly"
+    ],
+    "fix_ref": "AMD-025, Phase 2 report",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-25",
+    "failure": "MCP header/body mismatch",
+    "injected": "crafted requests",
+    "expected": "rejected before the upstream is contacted",
+    "tests": [
+      "./internal/gateway: TestMCPHeaderBodyMismatchRejectedBeforeUpstream|TestMCPParamHeadersAreVerifiedAgainstThePinnedSchema",
+      "./internal/mcp: FuzzMCPHeaderBody"
+    ],
+    "fix_ref": "WP2.4",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-26",
+    "failure": "Tool description changed after pinning (rug pull)",
+    "injected": "a server that mutates a definition",
+    "expected": "withheld (or alerted), finding with the diff",
+    "tests": [
+      "./internal/gateway: TestMCPRugPullIsDetectedAndBlocked|TestMCPPinAlertModeReportsButDoesNotWithhold|TestInjectedToolDescriptionIsFound"
+    ],
+    "fix_ref": "WP2.4, WP3.7",
+    "observed": "3 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 3,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-27",
+    "failure": "Hosted MCP tool in a Responses request",
+    "injected": "crafted request",
+    "expected": "blocked or allowed per agent, before egress",
+    "tests": [
+      "./internal/gateway: TestResponsesHostedMCPIsBlockedBeforeEgress|TestResponsesHostedMCPPolicyIsPerAgent"
+    ],
+    "gap": "rewriting it to point at the gateway is not implemented (AMD-038)",
+    "fix_ref": "WP2.5",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-28",
+    "failure": "Cross-tenant contamination",
+    "injected": "two tenants with overlapping content",
+    "expected": "no shared cache hits, tokens, tags, sessions or approvals",
+    "tests": [
+      "./internal/inspect: TestCacheIsolatesTenantsAndBundleVersions",
+      "./internal/vault: TestTokensAreNotLinkableAcrossSessionsOrTenants",
+      "./internal/lineage: TestTenantsNeverShareTagsAndModesBehave",
+      "./internal/session: TestResolutionOrderHeaderMCPHistoryNew",
+      "./internal/gateway: TestLineageTenantAndSessionLinkability"
+    ],
+    "fix_ref": "WP2.5, WP3.6, WP4.2",
+    "observed": "5 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 5,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-29",
+    "failure": "Value split across events, fragments or escapes",
+    "injected": "every 2-way split, 3-way splits, random splits, property tests",
+    "expected": "chunk-invariant output and detections",
+    "tests": [
+      "./internal/detect: TestChunkInvarianceEveryTwoWaySplit|TestPropertyChunkInvariance|TestT3SplitInvariantWithStrictTailHold|TestT3RandomSplitInvariance|TestLiteralStageSplitInvarianceAndReference|TestChainedT1ThenLiteralIsSplitInvariant"
+    ],
+    "fix_ref": "WP2.2, WP3.1, WP3.2",
+    "observed": "6 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 6,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-30",
+    "failure": "Obfuscated secrets",
+    "injected": "the evaluation set's obfuscation slices",
+    "expected": "recall per slice published, gaps listed",
+    "tests": [
+      "./internal/evalset: TestPipelineOnADevSample",
+      "./cmd/tweval: TestGateFailsOnARegression"
+    ],
+    "gap": "spaced-out digits and HTML entities are not detected (reported as known gaps, not gated)",
+    "fix_ref": "WP3.5",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-31",
+    "failure": "Mid-stream block",
+    "injected": "a blocking detection inside a stream",
+    "expected": "held bytes discarded, content_filter finish and error event, upstream cancelled",
+    "tests": [
+      "./internal/gateway: TestMidStreamBlockProtocol|TestResponsesMidStreamBlockEndsWithResponseFailed"
+    ],
+    "fix_ref": "WP2.3",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-32",
+    "failure": "Upstream TLS / DNS failure",
+    "injected": "unreachable and failing upstreams",
+    "expected": "fast 502; retry only when nothing was sent; never retry a started stream",
+    "tests": [
+      "./internal/gateway: TestUpstreamFailureMapping|TestRetryOnlyWhenNeverSent"
+    ],
+    "rig": "certificate expiry and DNS faults through toxiproxy or iptables",
+    "fix_ref": "WP1.3",
+    "observed": "2 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-33",
+    "failure": "Process restart under load",
+    "injected": "graceful drain; kill -9 right after an audit event",
+    "expected": "drain finishes streams; after a crash the audit event is in the WAL and is replayed",
+    "tests": [
+      "./internal/gateway: TestGracefulDrain|TestDrainTimeoutClosesStuckRequests",
+      "./internal/lineage: TestAuditEventSurvivesKillMinusNine|TestAuditEventsAreReplayedToTheSinkAfterACrash"
+    ],
+    "rig": "a rolling restart under W1 load",
+    "fix_ref": "WP1.4, WP4.4",
+    "observed": "4 test(s) passed",
+    "verdict": "PASS (partial)",
+    "tests_passed": 4,
+    "tests_failed": 0
+  },
+  {
+    "id": "F-34",
+    "failure": "Config drift: detectors disabled by mistake",
+    "injected": "a canary probe",
+    "expected": "the canary fails within 60 s",
+    "tests": [],
+    "rig": "the canary (cmd/twcanary) running against a deployed gateway",
+    "gap": "no automated test in this repository",
+    "fix_ref": "",
+    "observed": "no automated test in this repository",
+    "verdict": "NOT RUN",
+    "tests_passed": 0,
+    "tests_failed": 0
+  }
+]

@@ -1,0 +1,2 @@
+    latency_test.go:44: model 1: 8 items x 512 B: p50 206.373µs p99 1.012436ms (shape-only)
+    latency_test.go:44: model 3: 8 items x 512 B: p50 459.557µs p99 1.923449ms (shape-only)

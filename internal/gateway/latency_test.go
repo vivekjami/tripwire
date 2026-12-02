@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -62,7 +63,7 @@ func chatHistory(r *rand.Rand, turns int, withCard bool) string {
 // TW_LAT_REQS sets the request count; TW_LAT_RATE the arrival rate; TW_LAT_ASSERT=1 enforces p99 <= 3 ms.
 func TestRequestPathAddedLatency(t *testing.T) {
 	n, rate := envInt("TW_LAT_REQS", 3000), float64(envInt("TW_LAT_RATE", 2000))
-	sink := &lineage.MemorySink{}
+	sink := &requestOnlySink{}
 	srv := mock.New(mock.Config{DefaultGap: "none", DefaultEvents: 8})
 	r, _ := startAPISink(t, sink, srv.Handler(), func(c *config.Config) {
 		c.Lineage.FlushInterval = 50 * time.Millisecond
@@ -100,13 +101,16 @@ func TestRequestPathAddedLatency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	evs := waitEvents(t, sink, n)
+	evs := waitEvents(t, &sink.MemorySink, n)
 	var added []uint32
+	codes := map[uint16]int{}
 	for _, e := range evs {
+		codes[e.Request.Status]++
 		if e.Request.Status == 200 {
 			added = append(added, e.Request.TTotalAddedUS)
 		}
 	}
+	t.Logf("status codes: %v", codes)
 	t.Logf("%d requests at %.0f req/s offered, inspection on: gateway-added p50=%dµs p99=%dµs p99.9=%dµs max=%dµs (budget p99 <= 3000µs)",
 		len(added), rate, pct(added, .5), pct(added, .99), pct(added, .999), pct(added, 1))
 	if len(added) < n*9/10 {
@@ -123,7 +127,7 @@ func TestRequestPathAddedLatency(t *testing.T) {
 // (nothing is held), so this is the inspector's own per-event cost. TW_LAT_ASSERT=1 enforces p99 <= 2 ms.
 func TestStreamPerEventAddedLatency(t *testing.T) {
 	n, rate := envInt("TW_LAT_STREAMS", 300), float64(envInt("TW_LAT_STREAM_RATE", 200))
-	sink := &lineage.MemorySink{}
+	sink := &requestOnlySink{}
 	srv := mock.New(mock.Config{DefaultGap: "const:5ms", DefaultEvents: 64})
 	r, _ := startAPISink(t, sink, srv.Handler(), func(c *config.Config) {
 		c.Lineage.FlushInterval = 50 * time.Millisecond
@@ -148,7 +152,7 @@ func TestStreamPerEventAddedLatency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	evs := waitEvents(t, sink, n)
+	evs := waitEvents(t, &sink.MemorySink, n)
 	var perEvent, holds []uint32
 	for _, e := range evs {
 		q := e.Request
@@ -228,7 +232,27 @@ func cascadeIfAsked(t *testing.T, c *config.Config) {
 	if err := os.WriteFile(key, bytes.Repeat([]byte{4}, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c.Inspect.Stages = config.Stages{Labels: true, T3: config.T3{Enabled: true, StrictTailHold: true, Decode: true}, PII: config.PII{Names: true, Addresses: true}}
-	c.Inspect.Injection = config.Injection{Enabled: true}
-	c.Lineage.Tagging = config.Tagging{Enabled: true, MasterKeyFile: key}
+	only := os.Getenv("TW_LAT_ONLY") // diagnostic: t3, decode, pii, labels, injection, lineage
+	on := func(name string) bool { return only == "" || only == name }
+	c.Inspect.Stages = config.Stages{Labels: on("labels"), T3: config.T3{Enabled: on("t3") || on("decode"), StrictTailHold: on("t3"), Decode: on("decode")},
+		PII: config.PII{Names: on("pii"), Addresses: on("pii")}}
+	c.Inspect.Injection = config.Injection{Enabled: on("injection")}
+	if on("lineage") {
+		c.Lineage.Tagging = config.Tagging{Enabled: true, MasterKeyFile: key}
+	}
+}
+
+// requestOnlySink keeps request events only. The latency tests read nothing else, and retaining every tag and
+// flow event of a cascade run would grow the live heap and make the garbage collector's cost, not the
+// gateway's, the thing being measured.
+type requestOnlySink struct{ lineage.MemorySink }
+
+func (s *requestOnlySink) WriteBatch(ctx context.Context, b []*lineage.Event) error {
+	keep := make([]*lineage.Event, 0, len(b))
+	for _, e := range b {
+		if e.Kind == lineage.KindRequest {
+			keep = append(keep, e)
+		}
+	}
+	return s.MemorySink.WriteBatch(ctx, keep)
 }

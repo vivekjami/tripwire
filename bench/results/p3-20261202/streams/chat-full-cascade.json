@@ -1,0 +1,28 @@
+{
+  "streams": 20000,
+  "completed": 20000,
+  "injected_values": 47714,
+  "injected_by_class": {
+    "FIN.IBAN": 5288,
+    "GOV.IN_AADHAAR": 5268,
+    "GOV.US_SSN": 5085,
+    "PCI.PAN": 5376,
+    "SECRET.AWS_ACCESS_KEY": 5337,
+    "SECRET.GITHUB_TOKEN": 5346,
+    "SECRET.GOOGLE_API": 5181,
+    "SECRET.SLACK": 5399,
+    "SECRET.STRIPE": 5434
+  },
+  "leaked_values": 0,
+  "benign_streams": 4061,
+  "altered_streams": 0,
+  "streams_by_chunking": {
+    "adversarial": 4000,
+    "boundary": 4000,
+    "per-char": 4000,
+    "random:0.4": 4000,
+    "token": 4000
+  },
+  "seconds": 27.798866308,
+  "streams_per_second": 719.4537999646543
+}

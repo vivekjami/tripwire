@@ -11,17 +11,18 @@ import (
 
 // textStream is one hold-back stream plus its JSON-string decoder.
 type textStream struct {
-	kind  Kind
-	st    detect.Stream
-	un    jsonscan.Unescaper
-	frag  []byte // decoded fragment of the current event
-	out   []byte // releasable text for the current event
-	held  time.Time
-	acc   []byte // everything released for this stream (content only; for cache priming)
-	over  bool   // acc exceeded its cap
-	json  jsonState
-	split bool // the last feed began or ended inside a surrogate pair that straddles two events
-	quote bool // wrap redactions in quotes when they fall outside an inner JSON string (tool arguments)
+	kind    Kind
+	st      detect.Stream
+	un      jsonscan.Unescaper
+	frag    []byte // decoded fragment of the current event
+	out     []byte // releasable text for the current event
+	held    time.Time
+	emitted int    // st.Emitted when the hold clock was last looked at
+	acc     []byte // everything released for this stream (content only; for cache priming)
+	over    bool   // acc exceeded its cap
+	json    jsonState
+	split   bool // the last feed began or ended inside a surrogate pair that straddles two events
+	quote   bool // wrap redactions in quotes when they fall outside an inner JSON string (tool arguments)
 }
 
 // jsonState tracks whether the OUTPUT text of tool arguments currently sits
@@ -246,7 +247,12 @@ func (c *core) after(ts *textStream, err error) Verdict {
 	if ts.st.Held() > 0 {
 		if ts.held.IsZero() {
 			ts.held = c.cfg.Now()
+		} else if ts.st.Emitted != ts.emitted {
+			// text was released in this call while something is still held: the held region is new (a stage that
+			// always holds the last word is not a hold that has lasted since the stream began)
+			ts.held = c.cfg.Now()
 		}
+		ts.emitted = ts.st.Emitted
 	} else if !ts.held.IsZero() { // a hold just ended: measure how long text waited for a decision
 		d := c.cfg.Now().Sub(ts.held)
 		ts.held = time.Time{}

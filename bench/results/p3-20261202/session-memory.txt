@@ -1,0 +1,1 @@
+    session_test.go:196: 1M sessions: 178944 kept, 821056 evicted, estimated 63 MiB, heap grew 92 MiB (budget 64 MiB)

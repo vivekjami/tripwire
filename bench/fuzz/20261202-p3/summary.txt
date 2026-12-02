@@ -9,3 +9,4 @@ PASS FuzzPIIStage: fuzz: elapsed: 10m0s, execs: 8236740 (0/sec), new interesting
 == FuzzDictState (./internal/dict) for 10m
 PASS FuzzDictState: fuzz: elapsed: 10m0s, execs: 22511650 (0/sec), new interesting: 6 (total: 81)
 == FuzzSidecarProtocol (./internal/sidecar) for 10m
+PASS FuzzSidecarProtocol: fuzz: elapsed: 10m0s, execs: 15503297 (0/sec), new interesting: 0 (total: 20)
