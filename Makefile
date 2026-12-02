@@ -48,6 +48,27 @@ calibrate: ## regenerate eval/thresholds.json from dev candidates (dev only)
 	$(GO) run ./cmd/tweval detect -split dev -thresholds '' -candidates /tmp/tw-candidates.jsonl -md /dev/null -out /dev/null
 	python3 tools/calibrate.py /tmp/tw-candidates.jsonl -o eval/thresholds.json --precision-hi 0.97 --precision-lo 0.5 --min-samples 100
 
+.PHONY: failures
+failures: ## run the failure catalogue and regenerate FAILURES.md
+	$(GO) run ./cmd/twfail -json bench/results/failures.json -md FAILURES.md
+
+.PHONY: verify
+verify: ## everything that runs on a development machine: format, vet, tests, evaluation gate, failure catalogue
+	@test -z "$$(gofmt -l cmd internal)" || (echo "gofmt needed"; gofmt -l cmd internal; exit 1)
+	$(GO) vet ./...
+	TW_SELFCHECK_RELAXED=1 $(GO) test -count=1 ./...
+	$(GO) run ./cmd/tweval gate
+	$(MAKE) failures
+
+.PHONY: repro
+repro: verify ## the one-command local reproduction; rig numbers need make bench-final on the rig (bench/RUNBOOK.md)
+	@echo "local verification done; rig measurements are internal (docs/TESTING.md)"
+
+.PHONY: bench-final
+bench-final: ## rig only: the pre-registered matrix (bench/PLAN.md)
+	@test -n "$$TW_RIG" || (echo "bench-final needs the rig (set TW_RIG=1 on a rig VM); see bench/RUNBOOK.md"; exit 2)
+	scripts/bench-matrix.sh
+
 .PHONY: test
 test: ## unit + integration tests with the race detector (short: skips ~40 s of self-validation)
 	$(GO) test -race -short ./...
