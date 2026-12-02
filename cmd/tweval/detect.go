@@ -14,6 +14,8 @@ import (
 	"github.com/vivekjami/tripwire/internal/cascade"
 	"github.com/vivekjami/tripwire/internal/evalset"
 	"github.com/vivekjami/tripwire/internal/gen"
+	"github.com/vivekjami/tripwire/internal/injection"
+	"github.com/vivekjami/tripwire/internal/sidecar"
 )
 
 var (
@@ -297,3 +299,102 @@ func runGate(args []string) int {
 }
 
 func round(x float64) float64 { return float64(int(x*1000+0.5)) / 1000 }
+
+const injFrozenFile = "eval/test_split_injection.sha256"
+
+// runInjection measures the injection defence (L0, L1, L3) on the injection evaluation set. The test
+// split is frozen exactly like the detection test split: an explicit flag, a recorded hash, a logged run.
+func runInjection(args []string) int {
+	fs := flag.NewFlagSet("injection", flag.ExitOnError)
+	var (
+		split  = fs.String("split", "dev", "dev | test")
+		n      = fs.Int("n", 5000, "examples")
+		seed   = fs.Int64("seed", 0, "seed (default: the split's recorded seed)")
+		flagAt = fs.Float64("flag-threshold", 0.7, "score at or above which the session is flagged")
+		out    = fs.String("out", "", "write the JSON report here")
+		md     = fs.String("md", "", "write the Markdown report here")
+		final  = fs.Bool("i-know-this-is-the-final-run", false, "required for -split test: the run is logged")
+		freeze = fs.Bool("freeze", false, "with -split test: record the split's hash and stop")
+		export = fs.String("export-train", "", "dev only: write labelled texts (JSON lines) for tools/train_linear.py and stop")
+		l2file = fs.String("l2", "", "weights file of the S3-INJECT classifier; adds layer L2 to the run")
+	)
+	_ = fs.Parse(args)
+	if *split != "dev" && *split != "test" {
+		fmt.Fprintln(os.Stderr, "tweval injection: -split must be dev or test")
+		return 2
+	}
+	if *seed == 0 {
+		*seed = evalset.InjDevSeed
+		if *split == "test" {
+			*seed = evalset.InjTestSeed
+		}
+	}
+	m, ex := evalset.InjManifest(*split, *n, *seed)
+	if *split == "test" {
+		old := frozenFile
+		frozenFile = injFrozenFile
+		code := guardTest(m, *final, *freeze)
+		frozenFile = old
+		if code >= 0 {
+			return code
+		}
+	}
+	if *export != "" {
+		if *split != "dev" {
+			fmt.Fprintln(os.Stderr, "tweval injection: training data may come from the dev split only")
+			return 2
+		}
+		f, err := os.Create(*export)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tweval injection:", err)
+			return 1
+		}
+		enc := json.NewEncoder(f)
+		for _, r := range evalset.InjTrainingRows(ex) {
+			_ = enc.Encode(map[string]any{"text": r[0], "label": r[1]})
+		}
+		f.Close()
+		return 0
+	}
+	opt := injection.Options{AllowedHosts: []string{"*.example.com", "en.wikipedia.org", "github.com"}}
+	if *l2file != "" {
+		model, err := sidecar.LoadLinear(*l2file)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tweval injection:", err)
+			return 1
+		}
+		opt.L2 = func(chunks []string) []float64 {
+			items := make([][]byte, len(chunks))
+			for i, c := range chunks {
+				items[i] = []byte(c)
+			}
+			out := make([]float32, len(items))
+			model.Predict(items, out)
+			ps := make([]float64, len(out))
+			for i, v := range out {
+				ps[i] = float64(v)
+			}
+			return ps
+		}
+	}
+	an, err := injection.NewAnalyzer(opt)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tweval injection:", err)
+		return 1
+	}
+	rep := evalset.EvaluateInjection(an, ex, *flagAt)
+	if *out != "" {
+		b, _ := json.MarshalIndent(rep, "", "  ")
+		if err := os.WriteFile(*out, b, 0o644); err != nil { //nolint:gosec // report file
+			fmt.Fprintln(os.Stderr, "tweval injection:", err)
+			return 1
+		}
+	}
+	text := fmt.Sprintf("Generator `%s`, seed %d, manifest hash `%s`.\n\n", m.Version, m.Seed, m.Hash) + rep.Markdown()
+	if *md != "" {
+		_ = os.WriteFile(*md, []byte(text), 0o644) //nolint:gosec // report file
+	} else {
+		fmt.Print(text)
+	}
+	return 0
+}

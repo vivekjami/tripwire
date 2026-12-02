@@ -385,3 +385,15 @@ func BuildManifest(c Config) (Manifest, []Example) {
 	}
 	return m, ex
 }
+
+func sha256Hex(v any) string {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	switch t := v.(type) {
+	case []InjExample:
+		for i := range t {
+			_ = enc.Encode(&t[i])
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

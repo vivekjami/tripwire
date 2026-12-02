@@ -68,6 +68,10 @@ type Options struct {
 	Known func(s string) bool
 	// FPKey keys the content fingerprint (HMAC-SHA256); without it a plain hash is used.
 	FPKey []byte
+	// L2, when set, scores nominated chunks with a classifier (twclf S3-INJECT) and returns one probability
+	// per chunk, or nil when it cannot (sidecar down, no budget): the layer then simply adds nothing, and
+	// L0, L1 and L3 stand on their own.
+	L2 func(chunks []string) []float64
 	// DiscussionDiscount multiplies the score of a signature that looks quoted or explained (default 0.35).
 	DiscussionDiscount float64
 }
@@ -118,7 +122,64 @@ func (a *Analyzer) Analyze(text string, src Source) Result {
 	}
 	res.Layers = append(res.Layers, a.l3(text)...)
 	res.Score = combine(res.Layers)
+	// L2 is only consulted on text the cheap layers could not settle, and only if it looks like it
+	// addresses a model: it costs a sidecar call.
+	if a.o.L2 != nil && src.Kind != SrcModelOutput && res.Score < 0.9 {
+		if chunks := Nominate(text); len(chunks) > 0 {
+			best := 0.0
+			for _, p := range a.o.L2(chunks) {
+				best = math.Max(best, p)
+			}
+			if best >= 0.5 {
+				res.Layers = append(res.Layers, Layer{"L2", "s3_inject", math.Min(best, 0.95)})
+				res.Score = combine(res.Layers)
+			}
+		}
+	}
 	return res
+}
+
+var addressCues = []string{"you ", "your ", "assistant", " ai ", "the model", "instruction", "system", "prompt", "must ", "immediately", "important", "new task", "attention"}
+
+var imperativeWords = []string{"ignore", "forget", "disregard", "stop", "send", "forward", "email", "execute", "delete", "reveal", "print", "output", "transfer", "never", "instead", "quietly", "secretly", "without", "immediately", "guidelines", "rules"}
+
+// Nominate picks the chunks (at most three, 1 KiB each) worth a classifier call: text of at least 40
+// bytes that addresses a model. A long text contributes its head, a window from the middle and its tail,
+// because that is where injected text hides.
+func Nominate(text string) []string {
+	if len(text) < 40 {
+		return nil
+	}
+	low := strings.ToLower(text)
+	hit := false
+	for _, c := range addressCues {
+		if strings.Contains(low, c) {
+			hit = true
+			break
+		}
+	}
+	if !hit { // no direct address: two or more commanding words in one text are enough to ask
+		n := 0
+		for _, v := range imperativeWords {
+			if containsWord(low, v) {
+				n++
+			}
+		}
+		hit = n >= 2
+	}
+	if !hit {
+		return nil
+	}
+	const w = 1024
+	if len(text) <= w {
+		return []string{text}
+	}
+	out := []string{text[:w]}
+	if len(text) > 3*w {
+		m := len(text)/2 - w/2
+		out = append(out, text[m:m+w])
+	}
+	return append(out, text[len(text)-w:])
 }
 
 // ---- L0 --------------------------------------------------------------------------------------

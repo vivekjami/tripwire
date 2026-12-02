@@ -83,7 +83,7 @@ func (s *Server) newInspection() (*inspection, error) {
 	dp := prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_detector_panics_total", Help: "Detector panics recovered per stream or request (each failed closed)."})
 	m.MustRegister(dp)
 	inspect.OnDetectorPanic = func() { dp.Inc() }
-	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }); err != nil {
+	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }, in.stage3); err != nil {
 		return nil, err
 	}
 	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })

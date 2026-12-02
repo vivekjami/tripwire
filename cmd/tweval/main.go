@@ -35,6 +35,8 @@ func main() {
 			os.Exit(runDetect(os.Args[2:]))
 		case "gate":
 			os.Exit(runGate(os.Args[2:]))
+		case "injection":
+			os.Exit(runInjection(os.Args[2:]))
 		}
 	}
 	if len(os.Args) < 2 || os.Args[1] != "stream" {

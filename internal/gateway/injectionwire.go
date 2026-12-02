@@ -31,7 +31,7 @@ type injWire struct {
 	last []injection.Finding // a small ring for tests and the admin view
 }
 
-func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any)) (*injWire, error) {
+func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any), st3 *stage3) (*injWire, error) {
 	fc := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_injection_findings_total", Help: "Injection findings recorded, by the layer that produced the evidence."}, []string{"layer"})
 	for _, l := range []string{"L0", "L1", "L3", "pin_diff"} {
 		fc.WithLabelValues(l)
@@ -42,6 +42,9 @@ func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, 
 		return nil, nil
 	}
 	opt := injection.Options{AllowedHosts: c.AllowedHosts}
+	if st3 != nil {
+		opt.L2 = st3.classifyInjection // L2: the classifier sidecar, under the same budget, governor and breaker as stage 3
+	}
 	if c.SignaturesFile != "" {
 		f, err := os.Open(c.SignaturesFile) //nolint:gosec // operator-supplied path
 		if err != nil {

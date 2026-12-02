@@ -228,3 +228,31 @@ func callResult(err error) string {
 	}
 	return "error"
 }
+
+// classifyInjection asks the sidecar's S3-INJECT model about nominated chunks. It returns nil when the
+// governor skips the call or the sidecar fails: L2 then adds no evidence and the cheap layers stand alone.
+func (s *stage3) classifyInjection(chunks []string) []float64 {
+	if s == nil || !s.gov.Admit(cascade.Stage3, s.budget) {
+		s.calls.WithLabelValues("skipped_budget").Inc()
+		return nil
+	}
+	items := make([][]byte, len(chunks))
+	for i, c := range chunks {
+		items[i] = []byte(c)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.budget)
+	defer cancel()
+	t0 := time.Now()
+	got, err := s.cl.Classify(ctx, sidecar.ModelInject, items)
+	s.gov.Observe(cascade.Stage3, int(s.shard.Add(1)), time.Since(t0))
+	if err != nil {
+		s.calls.WithLabelValues(callResult(err)).Inc()
+		return nil
+	}
+	s.calls.WithLabelValues("consulted").Inc()
+	out := make([]float64, len(got))
+	for i, v := range got {
+		out[i] = float64(v)
+	}
+	return out
+}

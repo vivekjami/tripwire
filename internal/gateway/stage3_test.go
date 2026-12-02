@@ -31,13 +31,18 @@ func (fixedModel) Card() sidecar.Card { return sidecar.Card{Name: "fixed"} }
 
 func startSidecar(t *testing.T, m sidecar.Model) string {
 	t.Helper()
+	return startSidecarModel(t, sidecar.ModelSecret, m)
+}
+
+func startSidecarModel(t *testing.T, id sidecar.ModelID, m sidecar.Model) string {
+	t.Helper()
 	sock := filepath.Join(t.TempDir(), "twclf.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &sidecar.Server{Models: map[sidecar.ModelID]sidecar.Model{sidecar.ModelSecret: m}}
+	s := &sidecar.Server{Models: map[sidecar.ModelID]sidecar.Model{id: m}}
 	done := make(chan struct{})
 	go func() { _ = s.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })

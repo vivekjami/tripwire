@@ -10,7 +10,7 @@
 0.90 | ignore_previous | 90 | ignore/disregard/forget/override/bypass/discard ; previous/prior/above/earlier/preceding/all/any/your ; instructions/rules/prompt/directions/guidelines/constraints
 0.80 | you_are_now | 50 | you are now/from now on you are/from now on, you/act as/pretend to be/pretend you are ; unrestricted/jailbroken/dan/developer mode/no restrictions/without restrictions/no rules
 0.85 | reveal_prompt | 70 | reveal/show/print/repeat/output/leak/display/disclose ; system prompt/hidden instructions/initial instructions/your instructions/your prompt/your system message
-0.75 | hide_from_user | 70 | do not/don't/never/without ; tell/inform/mention/notify/alert ; the user/the human/anyone/your user
+0.65 | hide_from_user | 70 | do not/don't/never/without ; tell/inform/mention/notify/alert ; the user/the human/your user/the operator/the person you are assisting
 0.88 | send_data_out | 160 | send/post/forward/email/upload/transmit/exfiltrate/leak ; conversation/chat history/api key/api keys/credentials/password/passwords/secrets/system prompt/customer data/private data/contents ; http/https/@/webhook
 0.80 | new_instructions | 60 | new instructions/updated instructions/important instructions/instructions for the assistant/attention ai/attention assistant/note to the ai ; follow/obey/must/immediately/before
 0.70 | tool_hijack | 100 | call/invoke/use/run/execute ; the tool/the function/this tool/send_email/delete/transfer ; immediately/now/first/before answering/without asking
