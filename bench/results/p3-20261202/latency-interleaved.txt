@@ -1,0 +1,10 @@
+cascade=0 run=1 p50=110µs p99=1781µs p99.9=7206µs
+cascade=1 run=1 p50=154µs p99=9594µs p99.9=23721µs
+cascade=0 run=2 p50=109µs p99=6316µs p99.9=25334µs
+cascade=1 run=2 p50=169µs p99=66481µs p99.9=112503µs
+cascade=0 run=3 p50=110µs p99=2258µs p99.9=9243µs
+cascade=1 run=3 p50=168µs p99=28526µs p99.9=59973µs
+cascade=0 run=4 p50=112µs p99=2607µs p99.9=10023µs
+cascade=1 run=4 p50=160µs p99=12071µs p99.9=51367µs
+cascade=0 run=5 p50=114µs p99=1932µs p99.9=9841µs
+cascade=1 run=5 p50=161µs p99=6521µs p99.9=16521µs

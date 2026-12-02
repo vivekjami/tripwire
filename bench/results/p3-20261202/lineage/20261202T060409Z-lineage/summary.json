@@ -1,0 +1,29 @@
+{
+  "achieved_events_per_s": 999482.646340391,
+  "batches": 100,
+  "committed": 9996792,
+  "committed_events_per_s": 999482.646340391,
+  "config": {
+    "batch_rows": 100000,
+    "compression": "lz4",
+    "flush": "750ms",
+    "producers": 4,
+    "writers": 2
+  },
+  "dropped": 0,
+  "duration_s": 10.001966554,
+  "emitted": 9996792,
+  "enqueue_p50_ns": 253,
+  "enqueue_p999_ns": 1254,
+  "enqueue_p99_ns": 563,
+  "failed": 0,
+  "gomaxprocs": 8,
+  "loss_free": true,
+  "mode": "lineage",
+  "process_cpu_seconds": 44.973273,
+  "ring_max_depth": 75195,
+  "ring_slots": 262144,
+  "run_id": "20261202T060409Z-lineage",
+  "sink": "null",
+  "target_events_per_s": 1000000
+}

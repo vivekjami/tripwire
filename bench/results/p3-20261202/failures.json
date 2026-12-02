@@ -140,10 +140,10 @@
     ],
     "rig": "p99 under the 20 K req/s load with adversarial mix",
     "fix_ref": "Phase 2 report: benchmarks",
-    "observed": "1 test(s) passed",
-    "verdict": "PASS (partial)",
-    "tests_passed": 1,
-    "tests_failed": 0
+    "observed": "0 test(s) passed; FAILED TestFrontEndThroughputFloor",
+    "verdict": "FAIL",
+    "tests_passed": 0,
+    "tests_failed": 1
   },
   {
     "id": "F-11",

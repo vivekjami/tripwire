@@ -1,1 +1,1 @@
-    scale_test.go:43: terms=1000000 states=7715726 classes=38 table=170 MiB build=4.55763468s scan=16 MB/s matches=0 heap+=131 MiB
+    scale_test.go:43: terms=1000000 states=7715726 classes=38 table=170 MiB build=5.618384984s scan=12 MB/s matches=0 heap+=131 MiB

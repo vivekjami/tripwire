@@ -1,3 +1,3 @@
-BenchmarkFeedDense5k-8    	      14	  23214176 ns/op	  45.17 MB/s	      16 B/op	       1 allocs/op
-BenchmarkFeedSparse5k-8   	       3	 117596416 ns/op	   8.92 MB/s	      16 B/op	       1 allocs/op
-BenchmarkFeedSparse1M-8   	       1	 468506707 ns/op	   2.24 MB/s	      16 B/op	       1 allocs/op
+BenchmarkFeedDense5k-8    	      16	  21575112 ns/op	  48.60 MB/s	      16 B/op	       1 allocs/op
+BenchmarkFeedSparse5k-8   	       4	  93956452 ns/op	  11.16 MB/s	      16 B/op	       1 allocs/op
+BenchmarkFeedSparse1M-8   	       1	 533382554 ns/op	   1.97 MB/s	      16 B/op	       1 allocs/op

@@ -1,4 +1,4 @@
-lineage probe 20261202T055036Z-lineage sink=null
-  emitted 4999819 dropped 0 committed 4999819 failed 0 in 10.0s
-  achieved 499977 ev/s, committed 499977 ev/s, enqueue p99 561ns, ring max depth 14811/262144, cpu 43.9s
-  results: bench/results/p3-20261202/lineage-wal/20261202T055036Z-lineage
+lineage probe 20261202T060420Z-lineage sink=null
+  emitted 4999903 dropped 0 committed 4999903 failed 0 in 10.0s
+  achieved 499949 ev/s, committed 499949 ev/s, enqueue p99 586ns, ring max depth 7555/262144, cpu 43.5s
+  results: bench/results/p3-20261202/lineage-wal/20261202T060420Z-lineage
