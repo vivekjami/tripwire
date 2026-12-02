@@ -264,7 +264,11 @@ type Lineage struct {
 	BatchRows     int           `yaml:"batch_rows"`
 	FlushInterval time.Duration `yaml:"flush_interval"`
 	Writers       int           `yaml:"writers"`
-	ClickHouse    ClickHouse    `yaml:"clickhouse"`
+	// WALDir enables the write-ahead log: audit-critical events are made durable before the call returns, and
+	// batches the sink would not take (or events that find the ring full) are spilled there and replayed.
+	WALDir          string     `yaml:\"wal_dir\"`
+	WALSegmentBytes int64      `yaml:\"wal_segment_bytes\"` // default 64 MiB
+	ClickHouse      ClickHouse `yaml:"clickhouse"`
 	// Tagging fingerprints sensitive values at sources and sinks and emits tag and flow events.
 	Tagging Tagging `yaml:\"tagging\"`
 }

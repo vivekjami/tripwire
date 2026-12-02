@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
@@ -38,7 +37,6 @@ type CHConfig struct {
 type CHSink struct {
 	cfg  CHConfig
 	pool chan *ch.Client
-	seq  atomic.Uint64
 }
 
 // ErrUnsupportedKind marks an event kind without a writer yet.
@@ -157,18 +155,57 @@ func be64(b []byte) uint64 {
 	return uint64(b[0])<<56 | uint64(b[1])<<48 | uint64(b[2])<<40 | uint64(b[3])<<32 | uint64(b[4])<<24 | uint64(b[5])<<16 | uint64(b[6])<<8 | uint64(b[7])
 }
 
-// WriteBatch inserts the batch as ONE block with a deduplication token, so a
-// retry after a timeout is idempotent on the server side (the table's
-// deduplication window must be enabled; verify against the server version).
+// WriteBatch inserts the batch, one block per table, each with a deduplication token that is a function of
+// the event ids it carries. A retry of the same batch (after a timeout whose outcome is unknown) is therefore
+// idempotent on the server, and a table that succeeded before a sibling failed is not written twice. The
+// tables' deduplication window must be enabled (non_replicated_deduplication_window; verify on the server
+// version in use).
 func (s *CHSink) WriteBatch(ctx context.Context, batch []*Event) error {
-	cols := newRequestColumns()
+	var (
+		req   = newRequestColumns()
+		tags  = newTagColumns()
+		flows = newFlowColumns()
+		finds = newFindingColumns()
+		ids   [4][]uint64
+	)
 	for _, e := range batch {
-		if e.Kind != KindRequest {
+		switch e.Kind {
+		case KindRequest:
+			req.append(e)
+			ids[0] = append(ids[0], e.Request.EventID)
+		case KindTag:
+			tags.append(&e.Tag)
+			ids[1] = append(ids[1], e.Tag.EventID)
+		case KindFlow:
+			flows.append(&e.Flow)
+			ids[2] = append(ids[2], e.Flow.EventID)
+		case KindFinding:
+			finds.append(&e.Finding)
+			ids[3] = append(ids[3], e.Finding.EventID)
+		default:
 			return fmt.Errorf("%w (kind %d)", ErrUnsupportedKind, e.Kind)
 		}
-		cols.append(e)
 	}
-	token := fmt.Sprintf("%s:request_events:%d", s.cfg.Node, s.seq.Add(1))
+	parts := []struct {
+		table string
+		in    proto.Input
+		ids   []uint64
+	}{
+		{"request_events", req.input(), ids[0]}, {"tag_events", tags.input(), ids[1]},
+		{"flow_events", flows.input(), ids[2]}, {"finding_events", finds.input(), ids[3]},
+	}
+	for _, p := range parts {
+		if len(p.ids) == 0 {
+			continue
+		}
+		if err := s.insert(ctx, p.table, p.in, batchToken(s.cfg.Node, p.table, p.ids)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *CHSink) insert(ctx context.Context, table string, in proto.Input, token string) error {
 	var c *ch.Client
 	select {
 	case c = <-s.pool:
@@ -176,8 +213,8 @@ func (s *CHSink) WriteBatch(ctx context.Context, batch []*Event) error {
 		return ctx.Err()
 	}
 	err := c.Do(ctx, ch.Query{
-		Body:     "INSERT INTO tw.request_events VALUES",
-		Input:    cols.input(),
+		Body:     "INSERT INTO tw." + table + " VALUES",
+		Input:    in,
 		Settings: []ch.Setting{{Key: "insert_deduplication_token", Value: token}},
 	})
 	if err != nil { // the connection state is unknown: replace it

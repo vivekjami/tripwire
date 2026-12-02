@@ -169,3 +169,31 @@ fuzz: elapsed: 8m18s, execs: 8145826 (20329/sec), new interesting: 195 (total: 5
 fuzz: elapsed: 8m21s, execs: 8197732 (17301/sec), new interesting: 195 (total: 579)
 fuzz: elapsed: 8m24s, execs: 8234546 (12271/sec), new interesting: 196 (total: 580)
 fuzz: elapsed: 8m27s, execs: 8278008 (14489/sec), new interesting: 197 (total: 581)
+fuzz: elapsed: 8m30s, execs: 8336165 (19381/sec), new interesting: 197 (total: 581)
+fuzz: elapsed: 8m33s, execs: 8380666 (14839/sec), new interesting: 197 (total: 581)
+fuzz: elapsed: 8m36s, execs: 8432965 (17428/sec), new interesting: 197 (total: 581)
+fuzz: elapsed: 8m39s, execs: 8488926 (18659/sec), new interesting: 197 (total: 581)
+fuzz: elapsed: 8m42s, execs: 8540781 (17284/sec), new interesting: 198 (total: 582)
+fuzz: elapsed: 8m45s, execs: 8604142 (21121/sec), new interesting: 198 (total: 582)
+fuzz: elapsed: 8m48s, execs: 8666136 (20620/sec), new interesting: 198 (total: 582)
+fuzz: elapsed: 8m51s, execs: 8724651 (19543/sec), new interesting: 198 (total: 582)
+fuzz: elapsed: 8m54s, execs: 8779996 (18448/sec), new interesting: 198 (total: 582)
+fuzz: elapsed: 8m57s, execs: 8824985 (15001/sec), new interesting: 199 (total: 583)
+fuzz: elapsed: 9m0s, execs: 8889970 (21654/sec), new interesting: 200 (total: 584)
+fuzz: elapsed: 9m3s, execs: 8952839 (20956/sec), new interesting: 200 (total: 584)
+fuzz: elapsed: 9m6s, execs: 9014418 (20534/sec), new interesting: 201 (total: 585)
+fuzz: elapsed: 9m9s, execs: 9062209 (15929/sec), new interesting: 201 (total: 585)
+fuzz: elapsed: 9m12s, execs: 9088587 (8794/sec), new interesting: 201 (total: 585)
+fuzz: elapsed: 9m12s, execs: 9100181 (28078/sec), new interesting: 201 (total: 585)
+--- FAIL: FuzzT3Stage (552.50s)
+    --- FAIL: FuzzT3Stage (0.00s)
+        stage_t3_test.go:151: split changed output:
+             got "pwd                                                                                                 =0000A0 "
+            want "pwd                                                                                                 =[REDACTED:SECRET.GENERIC] "
+    
+    Failing input written to testdata/fuzz/FuzzT3Stage/b3044d76b4817c04
+    To re-run:
+    go test -run=FuzzT3Stage/b3044d76b4817c04
+FAIL
+exit status 1
+FAIL	github.com/vivekjami/tripwire/internal/detect	552.729s

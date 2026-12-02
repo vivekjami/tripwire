@@ -49,8 +49,12 @@ func (in *inspection) linkObserver(a *auth.Agent, ver uint32, dir policy.Directi
 	c := lineage.Ctx{Tenant: a.Tenant, Session: sess, Agent: a.ID, PolicyVer: ver}
 	return func(d detect.Detection, dec policy.Decision, value []byte) {
 		class := d.Class.String()
-		out := lineage.Outcome{Action: actionCode(dec.Action), Mode: 0, WouldHave: actionCode(dec.WouldHave), RuleID: dec.RuleID, SpanStart: uint32(d.Start), SpanLen: uint16(min(d.End-d.Start, 65535))}
-		sink := lineage.SinkInfo{Name: dest.Name, Tier: dest.Tier.String(), Direction: uint8(dir)}
+		out := lineage.Outcome{Action: actionCode(dec.Action), Mode: 1, RuleID: dec.RuleID, SpanStart: uint32(d.Start), SpanLen: uint16(min(d.End-d.Start, 65535))}
+		if dec.Differs() {
+			out.WouldHave = actionCode(dec.WouldHave) // 0 means "none"
+			out.Mode = uint8(dec.WouldMode) + 1
+		}
+		sink := lineage.SinkInfo{Name: dest.Name, Tier: dest.Tier.String(), Direction: uint8(dir) + 1}
 		switch dir {
 		case policy.FromTool:
 			in.link.ObserveSource(c, lineage.SourceInfo{Kind: lineage.SourceToolResult, Server: dest.Name, Tool: rec.tool, CallID: rec.callID}, class, d.Conf, value)

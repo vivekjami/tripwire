@@ -587,7 +587,11 @@ func (s *Server) startLineage() error {
 		}
 	}
 	s.ids = lineage.NewIDGen(uint16(s.cfg.NodeID))
-	s.lin = lineage.New(lineage.Config{RingSize: lc.RingSize, BatchRows: lc.BatchRows, FlushEvery: lc.FlushInterval, Writers: lc.Writers,
-		Registry: s.opt.Metrics}, sink)
+	var err error
+	s.lin, err = lineage.NewWithError(lineage.Config{RingSize: lc.RingSize, BatchRows: lc.BatchRows, FlushEvery: lc.FlushInterval, Writers: lc.Writers,
+		WALDir: lc.WALDir, WALSegmentBytes: lc.WALSegmentBytes, Registry: s.opt.Metrics}, sink)
+	if err != nil {
+		return fmt.Errorf("gateway: lineage wal: %w", err)
+	}
 	return nil
 }

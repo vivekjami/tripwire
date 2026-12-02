@@ -11,29 +11,31 @@ import (
 // Edge kinds of a flow row.
 const (
 	EdgeExact         uint8 = 1 // the same fingerprint was seen entering this session
-	EdgeUnknownSource uint8 = 2 // a sensitive value at a sink whose origin this session has not seen
+	EdgeShingle       uint8 = 2 // reserved: record-level (shingle) matching, not implemented
+	EdgeUnknownSource uint8 = 3 // a sensitive value at a sink whose origin this session has not seen
 )
 
 // Source kinds of a tag row.
 const (
-	SourceUser       uint8 = 1
-	SourceToolResult uint8 = 2
-	SourceResource   uint8 = 3
+	SourceToolResult uint8 = 1
+	SourceResource   uint8 = 2
+	SourceUser       uint8 = 3
 	SourceModel      uint8 = 4
-	SourceInferred   uint8 = 5 // inferred from the tool call that produced the value
+	SourceHeader     uint8 = 5
+	SourceInferred   uint8 = 6 // inferred from the tool call that produced the value
 )
 
 // Sink kinds of a flow row.
 const (
-	SinkTool       uint8 = 1
-	SinkModel      uint8 = 2
+	SinkModel      uint8 = 1
+	SinkTool       uint8 = 2
 	SinkUser       uint8 = 3
 	SinkToolHeader uint8 = 4
 )
 
 // Actions recorded on a flow, matching policy actions.
 const (
-	ActAllow uint8 = iota
+	ActAllow uint8 = iota + 1
 	ActRedact
 	ActTokenize
 	ActRequireApproval

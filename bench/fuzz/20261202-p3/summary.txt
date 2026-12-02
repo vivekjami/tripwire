@@ -1,1 +1,3 @@
 == FuzzT3Stage (./internal/detect) for 10m
+FAIL FuzzT3Stage (see bench/fuzz/20261202-p3/FuzzT3Stage.log)
+== FuzzDecodeStage (./internal/detect) for 10m
