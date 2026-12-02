@@ -290,7 +290,8 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Inspect and rewrite the request before anything is sent (ADR-05).
 	fwd := body
 	if in := a.s.insp; in.on {
-		rec := decisionLog{session: sessionID(r, ag)}
+		tn, _ := msg.Param("name")
+		rec := decisionLog{session: sessionID(r, ag), tool: tn, callID: string(msg.ID)}
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
 		if in.inj != nil && dest.Tier != policy.TierInternal && msg.Method == "tools/call" {
@@ -627,7 +628,11 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 	if !in.on {
 		return data, false, false
 	}
-	rec := decisionLog{session: sessionID(c.r, c.ag)}
+	toolName := ""
+	if c.req.Method == "tools/call" {
+		toolName, _ = c.req.Param("name")
+	}
+	rec := decisionLog{session: sessionID(c.r, c.ag), tool: toolName, callID: string(c.req.ID)}
 	snap := in.pol.Load()
 	dest := policy.Destination{Kind: "tool", Name: c.server, Tier: tierOf(a.servers[c.server].Tier)}
 	// A server's own requests (2025-11-25 sampling and elicitation) are judged by where their
