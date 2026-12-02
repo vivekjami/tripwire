@@ -34,6 +34,8 @@ type Event struct {
 	Flow    FlowEvent
 	Finding FindingEvent
 	audit   bool // taken the durable path: its id is tracked until the sink commits it
+	// Degraded marks an audit-critical event that could not be made durable before it was acted on.
+	Degraded bool
 }
 
 // ID returns the event's id (0 for request events, which carry theirs elsewhere).

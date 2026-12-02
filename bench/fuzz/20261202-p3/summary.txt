@@ -3,3 +3,5 @@ FAIL FuzzT3Stage (see bench/fuzz/20261202-p3/FuzzT3Stage.log)
 == FuzzDecodeStage (./internal/detect) for 10m
 PASS FuzzDecodeStage: fuzz: elapsed: 10m1s, execs: 5070926 (0/sec), new interesting: 482 (total: 757)
 == FuzzLiteralStage (./internal/detect) for 10m
+PASS FuzzLiteralStage: fuzz: elapsed: 10m1s, execs: 9903914 (0/sec), new interesting: 9 (total: 38)
+== FuzzPIIStage (./internal/detect) for 10m

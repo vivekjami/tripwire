@@ -61,6 +61,9 @@ type Stats struct {
 	Spilled   uint64 // written to the WAL instead of being lost
 	Replayed  uint64 // events read back from the WAL and handed to the sink
 	AuditSync uint64 // audit-critical events made durable before EmitAudit returned
+	// AuditDegraded counts audit-critical events whose durable write failed (a full or failing disk): the
+	// enforcement already happened, the event still goes to the sink, but it was not made durable first.
+	AuditDegraded uint64
 }
 
 // Pipeline is Emit -> ring -> batcher -> writers -> Sink.
@@ -69,7 +72,7 @@ type Pipeline struct {
 	ring *Ring
 	sink Sink
 
-	emitted, dropped, committed, failed, batches, spilled, replayed, auditSync atomic.Uint64
+	emitted, dropped, committed, failed, batches, spilled, replayed, auditSync, auditDegraded atomic.Uint64
 
 	wal      *WAL        // spill log (nil without WALDir)
 	audit    *WAL        // audit-critical log
@@ -83,9 +86,9 @@ type Pipeline struct {
 	wg     sync.WaitGroup
 	closed atomic.Bool
 
-	mEmitted, mDropped, mCommitted, mFailed prometheus.Counter
-	mDepth                                  prometheus.GaugeFunc
-	mBatch                                  prometheus.Histogram
+	mEmitted, mDropped, mCommitted, mFailed, mAuditDegraded prometheus.Counter
+	mDepth                                                  prometheus.GaugeFunc
+	mBatch                                                  prometheus.Histogram
 }
 
 // New starts a pipeline writing to sink.
@@ -115,10 +118,11 @@ func NewWithError(cfg Config, sink Sink) (*Pipeline, error) {
 	p.mDropped = prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_lineage_dropped_total", Help: "Lineage events dropped because the ring was full."})
 	p.mCommitted = prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_lineage_committed_total", Help: "Lineage events acknowledged by the sink."})
 	p.mFailed = prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_lineage_failed_total", Help: "Lineage events lost after sink retries."})
+	p.mAuditDegraded = prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_audit_degraded_total", Help: "Audit-critical events that could not be made durable before the action was enforced."})
 	p.mDepth = prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "tw_lineage_queue_depth", Help: "Events waiting in the ring."}, func() float64 { return float64(p.ring.Len()) })
 	p.mBatch = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "tw_lineage_batch_rows", Help: "Rows per sink batch.", Buckets: prometheus.ExponentialBuckets(1, 4, 12)})
 	if cfg.Registry != nil {
-		cfg.Registry.MustRegister(p.mEmitted, p.mDropped, p.mCommitted, p.mFailed, p.mDepth, p.mBatch)
+		cfg.Registry.MustRegister(p.mEmitted, p.mDropped, p.mCommitted, p.mFailed, p.mAuditDegraded, p.mDepth, p.mBatch)
 	}
 	for i := 0; i < cfg.Writers; i++ {
 		p.wg.Add(1)
@@ -173,7 +177,7 @@ func (p *Pipeline) Depth() int { return p.ring.Len() }
 
 // Stats returns a snapshot.
 func (p *Pipeline) Stats() Stats {
-	return Stats{p.emitted.Load(), p.dropped.Load(), p.committed.Load(), p.failed.Load(), p.batches.Load(), p.spilled.Load(), p.replayed.Load(), p.auditSync.Load()}
+	return Stats{p.emitted.Load(), p.dropped.Load(), p.committed.Load(), p.failed.Load(), p.batches.Load(), p.spilled.Load(), p.replayed.Load(), p.auditSync.Load(), p.auditDegraded.Load()}
 }
 
 // EmitAudit is Emit for audit-critical events (an enforced block, a required approval, an approval
@@ -193,6 +197,12 @@ func (p *Pipeline) EmitAudit(e *Event) bool {
 			p.auditMu.Lock()
 			p.auditOut[id] = struct{}{}
 			p.auditMu.Unlock()
+		} else {
+			// enforcement over auditability (ARCHITECTURE F-16): the block already happened; say that the
+			// record is not durable and carry on
+			e.Degraded = true
+			p.auditDegraded.Add(1)
+			p.mAuditDegraded.Inc()
 		}
 	}
 	return p.Emit(e)

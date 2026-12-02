@@ -596,3 +596,50 @@ func FuzzWALRecovery(f *testing.F) {
 		w.Close()
 	})
 }
+
+// F-16: when the audit log cannot be written, the action is still enforced (EmitAudit never fails the
+// caller), the event still reaches the sink, and the failure is counted and flagged.
+func TestAuditWriteFailureDegradesButNeverBlocksEnforcement(t *testing.T) {
+	ms := &MemorySink{}
+	p, err := NewWithError(Config{WALDir: t.TempDir(), FlushEvery: 10 * time.Millisecond}, ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.audit.Close() // the disk "fails": every audit append now errors
+	e := flowEvent(NewIDGen(8), 3)
+	e.Flow.Action = ActBlock
+	if !p.EmitAudit(e) {
+		t.Fatal("EmitAudit must still accept the event when the audit log fails")
+	}
+	if st := p.Stats(); st.AuditDegraded != 1 || st.AuditSync != 0 {
+		t.Fatalf("%+v", st)
+	}
+	waitFor(t, "the degraded event reaches the sink", func() bool { return len(ms.Snapshot()) == 1 })
+	if !ms.Snapshot()[0].Degraded {
+		t.Fatal("the event is not flagged audit_degraded")
+	}
+	p.wal.Close()
+}
+
+// F-21: event ids come from a generator that never goes backwards, whatever the wall clock does.
+func TestIDsAreStrictlyIncreasingEvenWhenTheClockStepsBack(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	g := NewIDGen(3)
+	g.now = func() time.Time { return now }
+	var prev uint64
+	for i := 0; i < 20000; i++ {
+		switch i {
+		case 5000:
+			now = now.Add(-10 * time.Minute) // an NTP step backwards
+		case 12000:
+			now = now.Add(-24 * time.Hour)
+		default:
+			now = now.Add(time.Duration(i%3) * time.Millisecond)
+		}
+		id := g.Next()
+		if id <= prev {
+			t.Fatalf("id %d (%d) is not above %d after the clock stepped back", i, id, prev)
+		}
+		prev = id
+	}
+}

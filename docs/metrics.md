@@ -45,6 +45,7 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_detector_panics_total | counter | | detector panics recovered per stream or request; each failed closed (5xx tw_inspection_failed on a request, content_filter on a stream) |
 | tw_injection_findings_total | counter | layer | injection findings recorded by the layer that produced the evidence: L0, L1, L3, pin_diff |
 | tw_injection_flags_total | counter | | sessions flagged as having seen an injection |
+| tw_audit_degraded_total | counter | | audit-critical events that could not be made durable before the action was enforced (enforcement over auditability) |
 | tw_stream_leaks_total | counter | class | best-effort (T3) values that had already been emitted in part when they were recognised |
 | tw_inspection_blocks_total | counter | stage (request, response, stream), reason (policy, tool_not_allowed, too_many_matches, bad_event) | requests or streams stopped by inspection |
 | tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |
