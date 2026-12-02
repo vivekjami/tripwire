@@ -255,3 +255,22 @@ func TestPrefilterNeverChangesResults(t *testing.T) {
 		t.Fatal("a prefilter was built for a term shorter than four bytes")
 	}
 }
+
+func FuzzLiteralStage(f *testing.F) {
+	f.Add("see Project Falcon now and project falcons", 7)
+	f.Add("xx jane@example.com yy", 3)
+	a, _ := dict.Build([]dict.Term{{Text: "Project Falcon", ID: 1}, {Text: "jane@example.com", ID: 2}, {Text: "falcon", ID: 3}}, dict.Options{Fold: true, WordBound: true})
+	f.Fuzz(func(t *testing.T, text string, cut int) {
+		if len(text) > 4096 || len(text) < 2 {
+			return
+		}
+		sc := &LiteralStage{Auto: a}
+		want, _ := runStage(sc, []byte(text), nil)
+		if cut < 0 {
+			cut = -cut
+		}
+		if got, _ := runStage(sc, []byte(text), []int{1 + cut%(len(text)-1)}); !bytes.Equal(got, want) {
+			t.Fatalf("split changed output:\n got %q\nwant %q", got, want)
+		}
+	})
+}

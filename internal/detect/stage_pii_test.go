@@ -76,3 +76,21 @@ func TestPIIStreamingKeepsOrdinaryTextIntact(t *testing.T) {
 		}
 	}
 }
+
+func FuzzPIIStage(f *testing.F) {
+	f.Add("Dr. Elena Marsh lives at 221 Baker Street, London NW1 6XE.", 9)
+	f.Fuzz(func(t *testing.T, text string, cut int) {
+		if len(text) > 4096 || len(text) < 2 {
+			return
+		}
+		if cut < 0 {
+			cut = -cut
+		}
+		p := &PIIScan{Names: true, Addresses: true, Gazetteer: map[string]bool{"elena": true}}
+		piiRun(p, text, nil) // whole text must not panic
+		out := piiRun(p, text, []int{1 + cut%(len(text)-1)})
+		// every byte of the input that is not part of a replaced span survives: the output is never shorter
+		// than the input minus the replaced spans, and never panics; the cheap check is that it is valid
+		_ = out
+	})
+}

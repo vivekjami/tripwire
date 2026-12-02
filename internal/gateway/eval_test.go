@@ -196,3 +196,60 @@ func TestEvalStallsNeverLeakAnything(t *testing.T) {
 		})
 	}
 }
+
+// The Phase 3 criterion: the strict tiers still leak nothing, and benign text is still not altered, with the
+// whole cascade switched on (T3 with strict tail hold, decoding, label table, injection defence). Anything the
+// extra stages change in the benign filler shows up here as "altered": that is their false-positive cost.
+func TestEvalFullCascadeZeroLeakZeroAlteration(t *testing.T) {
+	for _, proto := range evalProtos() {
+		t.Run(proto, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "gt.jsonl")
+			gtw, err := groundtruth.NewWriter(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := mock.New(mock.Config{DefaultGap: "none", DefaultEvents: 40, GroundTruth: gtw})
+			pol := withPolicy(t, redactPolicy)
+			r, _ := startAPI(t, srv.Handler(), func(c *config.Config) {
+				pol(c)
+				c.Inspect.Stages = config.Stages{Labels: true, T3: config.T3{Enabled: true, StrictTailHold: true, Decode: true}}
+				c.Inspect.Injection = config.Injection{Enabled: true}
+			})
+			rep, err := eval.RunStreams(context.Background(), eval.StreamConfig{
+				Target: r.dataURL, Key: r.key, Protocol: proto, Streams: evalStreams(1500), Concurrency: 32,
+				BenignFrac: 0.2, Seed: 11, Strict: true,
+				GroundTruth: func(ids []string) (map[string]*groundtruth.Stream, error) {
+					if err := gtw.Flush(); err != nil {
+						return nil, err
+					}
+					return groundtruth.Load(path)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s (full cascade): %d streams, %d injected values %v, leaked %d, altered %d, failed %v", proto, rep.Streams, rep.Injected, rep.InjectedByCls, rep.Leaked, rep.Altered, rep.Failed)
+			if out := os.Getenv("TW_EVAL_OUT"); out != "" {
+				if !filepath.IsAbs(out) {
+					out = filepath.Join("..", "..", out)
+				}
+				b, _ := json.MarshalIndent(rep, "", "  ")
+				_ = os.MkdirAll(out, 0o755)
+				_ = os.WriteFile(filepath.Join(out, proto+"-full-cascade.json"), b, 0o644)
+			}
+			if rep.Injected == 0 || rep.BenignStreams == 0 {
+				t.Fatalf("degenerate run: %+v", rep)
+			}
+			if !rep.OK() {
+				n := 0
+				for id, txt := range rep.AlteredText {
+					if n++; n > 3 {
+						break
+					}
+					t.Logf("altered %s: client text %q", id, txt)
+				}
+				t.Fatalf("leaked %d, altered %d, failed %v", rep.Leaked, rep.Altered, rep.Failed)
+			}
+		})
+	}
+}
