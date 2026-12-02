@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/vivekjami/tripwire/internal/detect"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -226,7 +227,55 @@ func Parse(raw []byte, tax *Taxonomy) (*Snapshot, Problems) {
 		return nil, ps
 	}
 	s.buildTable()
+	for i, g := range f.Tests {
+		if msg := s.runGolden(g); msg != "" {
+			ps = append(ps, Problem{Line: lineOf(root, "tests", i), Path: fmt.Sprintf("tests[%d] %s", i, g.Name), Msg: msg})
+		}
+	}
+	if len(ps.Errors()) > 0 {
+		return nil, ps
+	}
 	return s, ps
+}
+
+// runGolden evaluates one golden test and returns what is wrong with it ("" when it passes).
+func (s *Snapshot) runGolden(g GoldenY) string {
+	c, ok := detect.ClassByName(g.Class)
+	if !ok {
+		return fmt.Sprintf("unknown class %q", g.Class)
+	}
+	want, ok := actionByName[g.Expect]
+	if !ok {
+		return fmt.Sprintf("expect must be one of allow, redact, tokenize, require_approval, block; got %q", g.Expect)
+	}
+	dir := FromModel
+	if g.Direction != "" {
+		if dir, ok = dirByName[g.Direction]; !ok {
+			return fmt.Sprintf("unknown direction %q", g.Direction)
+		}
+	}
+	tier := TierUnknown
+	if g.Tier != "" {
+		if tier, ok = tierByName[g.Tier]; !ok {
+			return fmt.Sprintf("unknown tier %q", g.Tier)
+		}
+	}
+	conf := uint8(100)
+	if g.Confidence > 0 {
+		conf = uint8(min(g.Confidence, 100))
+	}
+	in := Input{Class: c, Conf: conf, Direction: dir, Dest: Destination{Kind: g.Kind, Name: g.Dest, Tier: tier}, Approved: g.Approved}
+	if g.Agent != "" || g.Tenant != "" {
+		in.Agent = &AgentInfo{ID: g.Agent, Tenant: g.Tenant}
+	}
+	d := s.Decide(in)
+	if d.Action != want {
+		return fmt.Sprintf("golden decision failed: %s %s flowing %s gave %s (rule %q), expected %s", g.Class, g.Direction, tier, d.Action, d.RuleID, want)
+	}
+	if g.Rule != "" && d.RuleID != g.Rule {
+		return fmt.Sprintf("golden decision failed: decided by rule %q, expected %q", d.RuleID, g.Rule)
+	}
+	return ""
 }
 
 func orDefault(v, d string) string {

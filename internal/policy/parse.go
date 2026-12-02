@@ -16,6 +16,26 @@ type File struct {
 	DefaultAction string  `yaml:"default_action"` // allow (default) | redact | block
 	DefaultStyle  string  `yaml:"default_style"`  // label (default) | mask | mask_last4
 	Rules         []RuleY `yaml:"rules"`
+	// Tests are golden decisions the policy must produce. They run when the policy is loaded: a policy
+	// that fails one is rejected, and the gateway keeps the last good one.
+	Tests []GoldenY `yaml:"tests"`
+}
+
+// GoldenY is one golden decision test.
+type GoldenY struct {
+	Name       string `yaml:"name"`
+	Class      string `yaml:"class"`
+	Confidence int    `yaml:"confidence"` // default 100
+	Direction  string `yaml:"direction"`  // default from_model
+	Tier       string `yaml:"tier"`       // destination tier, default unknown
+	Kind       string `yaml:"kind"`
+	Dest       string `yaml:"dest"`
+	Agent      string `yaml:"agent"`
+	Tenant     string `yaml:"tenant"`
+	Approved   bool   `yaml:"approved"`
+	// Expect is the action the decision must have; Rule, when set, the rule id behind it.
+	Expect string `yaml:"expect"`
+	Rule   string `yaml:"rule"`
 }
 
 // RuleY is one rule as written.

@@ -507,3 +507,25 @@ func TestTokenizeAndApprovalActions(t *testing.T) {
 		}
 	}
 }
+
+func TestGoldenTestsRunAtLoadAndRejectAPolicyThatBreaksThem(t *testing.T) {
+	base := "version: 1\nrules:\n  - {id: pan, match: {class: PCI.PAN}, action: redact}\n"
+	good := base + "tests:\n  - {name: pan is redacted, class: PCI.PAN, direction: from_model, expect: redact, rule: pan}\n  - {name: ssn untouched, class: GOV.US_SSN, expect: allow}\n"
+	if s, ps := Parse([]byte(good), tax(t)); s == nil {
+		t.Fatalf("a policy that satisfies its goldens was rejected: %s", ps.Error())
+	}
+	bad := base + "tests:\n  - {name: pan must be blocked, class: PCI.PAN, expect: block}\n"
+	s, ps := Parse([]byte(bad), tax(t))
+	if s != nil || !strings.Contains(ps.Error(), "golden decision failed") {
+		t.Fatalf("a policy that breaks a golden was accepted: %v / %s", s != nil, ps.Error())
+	}
+	for _, broken := range []string{
+		base + "tests:\n  - {class: NOPE.X, expect: allow}\n",
+		base + "tests:\n  - {class: PCI.PAN, expect: explode}\n",
+		base + "tests:\n  - {class: PCI.PAN, direction: sideways, expect: allow}\n",
+	} {
+		if s, _ := Parse([]byte(broken), tax(t)); s != nil {
+			t.Errorf("accepted a malformed golden test: %s", broken)
+		}
+	}
+}
