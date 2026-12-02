@@ -19,6 +19,8 @@ status=0
 for t in "${targets[@]}"; do
   set -- $t
   pkg=$1; name=$2
+  # ONLY="FuzzT3Stage FuzzNormalizer" reruns just those (after a fix)
+  if [ -n "${ONLY:-}" ] && ! echo " $ONLY " | grep -q " $name "; then continue; fi
   echo "== $name ($pkg) for $FUZZTIME" | tee -a "$OUT/summary.txt"
   if go test -run '^$' -fuzz "^${name}\$" -fuzztime "$FUZZTIME" -parallel 4 "$pkg" >"$OUT/$name.log" 2>&1; then
     echo "PASS $name: $(grep -E 'execs:' "$OUT/$name.log" | tail -1)" | tee -a "$OUT/summary.txt"
