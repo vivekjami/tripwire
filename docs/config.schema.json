@@ -190,6 +190,62 @@
         },
         "max_matches": {
           "type": "integer"
+        },
+        "stages": {
+          "additionalProperties": false,
+          "properties": {
+            "dictionaries": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "fold": {},
+                  "name": {
+                    "type": "string"
+                  },
+                  "tenant": {
+                    "type": "string"
+                  },
+                  "terms": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "word_bound": {}
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "labels": {
+              "type": "boolean"
+            },
+            "labels_file": {
+              "type": "string"
+            },
+            "t3": {
+              "additionalProperties": false,
+              "properties": {
+                "disable": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "strict_tail_hold": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"

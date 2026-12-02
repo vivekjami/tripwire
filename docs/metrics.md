@@ -34,6 +34,7 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_lineage_batch_rows | histogram | | rows per sink batch |
 | tw_detections_total | counter | class, action (allow, redact, block) | detections and the action policy applied; `class` is a taxonomy name (bounded, ≤ 27) |
 | tw_policy_would_have_total | counter | class | spans a monitor or shadow rule would have handled differently |
+| tw_stream_leaks_total | counter | class | best-effort (T3) values that had already been emitted in part when they were recognised |
 | tw_inspection_blocks_total | counter | stage (request, response, stream), reason (policy, tool_not_allowed, too_many_matches, bad_event) | requests or streams stopped by inspection |
 | tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |
 | tw_policy_reload_total | counter | result (ok, error) | policy load attempts (a failed one keeps the last good policy) |

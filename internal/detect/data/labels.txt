@@ -1,0 +1,18 @@
+# Classification-marking phrases (LABEL.CONFIDENTIAL). One phrase per line; '#' starts a comment.
+# Matching is case-insensitive and on word boundaries. Edit or replace via inspect.stages.labels_file;
+# no code change is needed. Bare "confidential" is deliberately absent: it is ordinary prose.
+internal use only
+company confidential
+strictly confidential
+highly confidential
+confidential and proprietary
+proprietary and confidential
+privileged and confidential
+attorney-client privileged
+attorney client privileged
+do not distribute
+not for distribution
+for official use only
+top secret
+secret//noforn
+restricted distribution

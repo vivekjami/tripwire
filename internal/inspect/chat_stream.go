@@ -128,6 +128,10 @@ func (c *core) initStream(ts *textStream, k Kind) {
 	if c.cfg.NewDecider != nil {
 		inner = c.cfg.NewDecider(k)
 	}
+	ts.st.Chain(nil)
+	if c.cfg.NewStages != nil {
+		ts.st.Chain(c.cfg.NewStages(k))
+	}
 	ts.st.Reset(countingDecider{c: c, inner: inner, ts: ts})
 	if ts.quote {
 		ts.st.OnEmit = ts.json.observe
@@ -251,6 +255,11 @@ func (c *core) flushStream(ts *textStream) (out []byte, v Verdict) {
 		o2 = o1
 	}
 	ts.out = o2
+	if c.cfg.OnLeak != nil {
+		for _, l := range ts.st.StageLeaks() {
+			c.cfg.OnLeak(l.Class, l.Bytes)
+		}
+	}
 	c.accumulate(ts, ts.out)
 	return ts.out, c.after(ts, err)
 }

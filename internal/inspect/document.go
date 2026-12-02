@@ -31,6 +31,9 @@ type DocParams struct {
 	// ZeroNumbers replaces a redacted JSON number with 0 instead of a placeholder string, for
 	// documents whose declared schema requires a number there (a tool's structured output).
 	ZeroNumbers bool
+	// Stages are the tenant's Phase-3 stages (dictionary, labels, T3); nil runs T1 only. A change of
+	// Stages.Version changes the cache key.
+	Stages *detect.StageSet
 }
 
 // DocResult is the outcome of inspecting a whole document.
@@ -50,6 +53,7 @@ type DocResult struct {
 // holds scratch buffers; use one per goroutine (pool them).
 type Doc struct {
 	det    detect.Detector
+	stages *detect.StageSet // the set d.det.Stages was built from
 	dbuf   []byte
 	offs   []int32
 	edits  []jsonscan.Edit
@@ -237,7 +241,7 @@ func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]de
 	var key Key
 	useCache := p.Cache != nil && len(text) >= MinCacheText
 	if useCache {
-		key = p.Cache.KeyFor(p.Tenant, p.Ver, kind, text)
+		key = p.Cache.KeyFor(p.Tenant, stageVer(p), kind, text)
 		if dets, ok := p.Cache.Get(key); ok {
 			res.Hits++
 			return dets, true
@@ -245,6 +249,10 @@ func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]de
 	}
 	res.Scanned++
 	res.ScannedBytes += len(text)
+	if p.Stages != d.stages {
+		d.stages = p.Stages
+		d.det.Stages = p.Stages.Scanners() // nil-safe: a nil set yields no scanners
+	}
 	d.dets = append(d.dets[:0], d.det.Detect(text)...)
 	if useCache {
 		p.Cache.Put(key, d.dets)
@@ -286,4 +294,13 @@ func inJSONString(text []byte) bool {
 		}
 	}
 	return in
+}
+
+// stageVer folds the stage set's version into the cache version, so publishing a new dictionary
+// invalidates cached detections.
+func stageVer(p DocParams) uint32 {
+	if p.Stages == nil {
+		return p.Ver
+	}
+	return p.Ver ^ (p.Stages.Version+1)*0x9e3779b1
 }

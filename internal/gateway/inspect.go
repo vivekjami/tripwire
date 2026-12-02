@@ -32,6 +32,8 @@ type inspection struct {
 	mode       inspect.Mode
 	maxHold    time.Duration
 	maxMatches int
+	stages     *stageRegistry         // nil when no stage is configured
+	leaks      *prometheus.CounterVec // class
 
 	docs  sync.Pool // *inspect.Doc
 	scans sync.Pool // *jsonscan.Scanner for whole documents (ScanAll)
@@ -53,6 +55,12 @@ func (s *Server) newInspection() (*inspection, error) {
 		return nil, err
 	}
 	in.cache = inspect.NewCache(c.Inspect.CacheBytes)
+	if in.stages, err = buildStages(c.Inspect.Stages); err != nil {
+		return nil, err
+	}
+	if in.stages == nil {
+		in.stages = &stageRegistry{}
+	}
 	in.docs.New = func() any { return new(inspect.Doc) }
 	in.scans.New = func() any { var sc jsonscan.Scanner; sc.Init(jsonscan.DefaultLimits()); return &sc }
 	m := s.opt.Metrics
@@ -61,12 +69,14 @@ func (s *Server) newInspection() (*inspection, error) {
 	in.blocks = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_inspection_blocks_total", Help: "Requests or streams stopped by inspection."}, []string{"stage", "reason"})
 	in.cacheOps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_inspect_cache_total", Help: "Message-detection cache lookups."}, []string{"result"})
 	in.polReload = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_policy_reload_total", Help: "Policy load attempts."}, []string{"result"})
-	m.MustRegister(in.detections, in.wouldHave, in.blocks, in.cacheOps, in.polReload)
+	in.leaks = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_stream_leaks_total", Help: "Best-effort (T3) values that had already been emitted in part when they were recognised, by class."}, []string{"class"})
+	m.MustRegister(in.detections, in.wouldHave, in.blocks, in.cacheOps, in.polReload, in.leaks)
 	for _, cl := range detect.AllClasses() {
 		for _, a := range []string{"allow", "redact", "block"} {
 			in.detections.WithLabelValues(cl.String(), a)
 		}
 		in.wouldHave.WithLabelValues(cl.String())
+		in.leaks.WithLabelValues(cl.String())
 	}
 	for _, st := range []string{"request", "response", "stream"} {
 		for _, r := range []string{"policy", "tool_not_allowed", "too_many_matches", "bad_event", "hosted_mcp"} {
@@ -197,6 +207,7 @@ func (in *inspection) inspectData(body []byte, snap *policy.Snapshot, a *auth.Ag
 	res := d.Inspect(body, sc.Locs, inspect.DocParams{
 		Tenant: a.Tenant, Ver: snap.Version, Cache: in.cache, MaxMatches: in.maxMatches,
 		Decider: in.decider(snap, a, dir, dest, rec), Leaves: ad.leaves, ZeroNumbers: ad.zeroNumbers,
+		Stages: in.stages.get(a.Tenant),
 	})
 	in.cacheOps.WithLabelValues("hit").Add(float64(res.Hits))
 	in.cacheOps.WithLabelValues("miss").Add(float64(res.Scanned))

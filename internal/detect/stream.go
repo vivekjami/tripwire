@@ -125,18 +125,20 @@ func (s *Stream) Chain(c *StageStream) { s.chain = c }
 
 // StageDets returns the chained stage's detections (offsets into the stage's input).
 func (s *Stream) StageDets() []Detection {
-	if s.chain == nil {
-		return nil
+	var out []Detection
+	for c := s.chain; c != nil; c = c.next {
+		out = append(out, c.Dets...)
 	}
-	return s.chain.Dets
+	return out
 }
 
 // StageLeaks returns the chained stage's T3 leaks.
 func (s *Stream) StageLeaks() []Leak {
-	if s.chain == nil {
-		return nil
+	var out []Leak
+	for c := s.chain; c != nil; c = c.next {
+		out = append(out, c.Leaks...)
 	}
-	return s.chain.Leaks
+	return out
 }
 
 type blockState struct {
@@ -153,7 +155,7 @@ func NewStream(dec Decider) *Stream { return &Stream{dec: dec} }
 func (s *Stream) Reset(dec Decider) {
 	s.dec = dec
 	if s.chain != nil {
-		s.chain.Reset(s.chain.dec)
+		s.chain.Reset(dec)
 	}
 	s.pending, s.Dets = s.pending[:0], s.Dets[:0]
 	s.sc.Restore(State{})
@@ -163,7 +165,13 @@ func (s *Stream) Reset(dec Decider) {
 }
 
 // Held returns how many bytes are currently held back.
-func (s *Stream) Held() int { return len(s.pending) }
+func (s *Stream) Held() int {
+	n := len(s.pending)
+	for c := s.chain; c != nil; c = c.next {
+		n += len(c.pending)
+	}
+	return n
+}
 
 // Offset is the absolute number of text bytes consumed (emitted, suppressed or held).
 func (s *Stream) Offset() int { return s.base + len(s.pending) }

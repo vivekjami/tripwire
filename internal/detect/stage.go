@@ -80,7 +80,7 @@ func (s *StageStream) emit(out, p []byte) []byte {
 // Reset prepares the stage (and the stages after it) for a new text.
 func (s *StageStream) Reset(dec Decider) {
 	if s.next != nil {
-		s.next.Reset(s.next.dec)
+		s.next.Reset(dec)
 	}
 	s.dec = dec
 	s.pending, s.ctx, s.Dets, s.Leaks = s.pending[:0], s.ctx[:0], s.Dets[:0], s.Leaks[:0]

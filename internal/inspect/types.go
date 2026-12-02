@@ -108,6 +108,11 @@ type Config struct {
 	MaxMatches  int           // detections per stream before it is stopped (0 = unlimited)
 	MaxHold     time.Duration // held candidates older than this are resolved as-is
 	Now         func() time.Time
+	// NewStages, when set, returns the chain of Phase-3 stages for text of kind k (nil: none). It is
+	// called once per text stream; the chain's decisions go through the same decider as T1's.
+	NewStages func(k Kind) *detect.StageStream
+	// OnLeak, when set, is called for every T3 value that had already been emitted in part.
+	OnLeak func(class detect.Class, bytes int)
 	// OnHold, when set, is called with the duration of each text hold when it ends.
 	OnHold func(time.Duration)
 }

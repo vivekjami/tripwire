@@ -9,11 +9,25 @@ const privateKeyConf = 98
 
 // Detector scans whole texts (request path, tests, the reference oracle).
 // Not safe for concurrent use; create one per goroutine.
-type Detector struct{ sc T1 }
+type Detector struct {
+	sc T1
+	// Stages, when set, run over the whole text after T1 (WP3.1/3.2); their spans are merged in.
+	Stages []StageScanner
+	buf    []Detection
+}
 
 // Detect returns every detection in text, in order, as if the entire text were
 // available at once. It is the semantic reference for the streaming scanner.
 func (d *Detector) Detect(text []byte) []Detection {
+	out := d.detectT1(text)
+	if len(d.Stages) > 0 {
+		d.buf = DetectStages(text, out, d.Stages, d.buf)
+		return d.buf
+	}
+	return out
+}
+
+func (d *Detector) detectT1(text []byte) []Detection {
 	var out []Detection
 	d.sc.Restore(State{})
 	pos := 0

@@ -136,6 +136,43 @@ type Inspect struct {
 	// HostedMCP says what to do with a Responses request whose tools[] contain type "mcp": the provider
 	// would call that MCP server directly, bypassing the gateway's MCP inspection. block (default) | allow.
 	HostedMCP string `yaml:"hosted_mcp"`
+	// Stages configures the Phase-3 stages: tenant dictionaries, the classification-label phrase
+	// table and the best-effort (T3) detectors. Everything is off unless configured.
+	Stages Stages `yaml:"stages"`
+}
+
+// Stages configures dictionaries, labels and T3 detectors.
+type Stages struct {
+	// Dictionaries are term lists (class CUSTOM.DICT). A dictionary with a tenant applies to that
+	// tenant only; one without applies to every tenant.
+	Dictionaries []Dictionary `yaml:"dictionaries"`
+	// Labels turns the classification-marking phrase table on (LABEL.CONFIDENTIAL). LabelsFile
+	// replaces the built-in table; one phrase per line.
+	Labels     bool   `yaml:"labels"`
+	LabelsFile string `yaml:"labels_file"`
+	T3         T3     `yaml:"t3"`
+}
+
+// Dictionary is one term list.
+type Dictionary struct {
+	Name   string   `yaml:"name"`
+	Tenant string   `yaml:"tenant"`
+	File   string   `yaml:"file"`  // one term per line; '#' comments
+	Terms  []string `yaml:"terms"` // inline terms
+	// Fold and WordBound default to true.
+	Fold      *bool `yaml:"fold"`
+	WordBound *bool `yaml:"word_bound"`
+}
+
+// T3 selects the best-effort detectors.
+type T3 struct {
+	Enabled bool `yaml:"enabled"`
+	// StrictTailHold holds an e-mail-shaped trailing token so the address is redacted whole even when
+	// its '@' arrives in a later event; it costs up to one word of added latency. Without it the part
+	// already emitted is a recorded stream leak.
+	StrictTailHold bool `yaml:"strict_tail_hold"`
+	// Disable switches single detectors off: email, phone, url_cred, generic_secret, in_pan.
+	Disable []string `yaml:"disable"`
 }
 
 // On reports whether inspection is enabled.
