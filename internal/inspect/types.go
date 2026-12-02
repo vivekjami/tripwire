@@ -56,10 +56,11 @@ const (
 	ReasonTooManyMatches
 	ReasonBadEvent
 	ReasonHostedMCP
+	ReasonDetectorPanic // a detector panicked; the stream or request failed closed
 )
 
 func (r Reason) String() string {
-	return [...]string{"none", "policy", "tool_not_allowed", "too_many_matches", "bad_event", "hosted_mcp"}[r]
+	return [...]string{"none", "policy", "tool_not_allowed", "too_many_matches", "bad_event", "hosted_mcp", "detector_panic"}[r]
 }
 
 // Verdict is the result of processing an event.
@@ -135,3 +136,17 @@ var (
 	_ StreamInspector = (*ChatInspector)(nil)
 	_ StreamInspector = (*ResponsesInspector)(nil)
 )
+
+// OnDetectorPanic, when set, is called whenever an inspector recovers a detector panic. The gateway
+// counts it (tw_detector_panics_total).
+var OnDetectorPanic func()
+
+func panicVerdict() Verdict {
+	if OnDetectorPanic != nil {
+		OnDetectorPanic()
+	}
+	return Verdict{Blocked: true, Reason: ReasonDetectorPanic}
+}
+
+// markBlocked makes a verdict sticky: every later event of the stream gets it too.
+func (c *core) markBlocked(v Verdict) { c.blocked = v }

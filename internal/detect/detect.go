@@ -18,7 +18,14 @@ type Detector struct {
 
 // Detect returns every detection in text, in order, as if the entire text were
 // available at once. It is the semantic reference for the streaming scanner.
+// PanicInjector, when set (tests only), is called with every text a Detector scans, so a test can
+// make the detector panic on chosen input and prove the failure semantics.
+var PanicInjector func(text []byte)
+
 func (d *Detector) Detect(text []byte) []Detection {
+	if PanicInjector != nil {
+		PanicInjector(text)
+	}
 	out := d.detectT1(text)
 	if len(d.Stages) > 0 {
 		d.buf = DetectStages(text, out, d.Stages, d.buf)

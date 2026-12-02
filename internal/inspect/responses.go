@@ -149,7 +149,13 @@ func (r *ResponsesInspector) stream(k respKey, fam respFamily) *respStream {
 }
 
 // Event processes one event payload.
-func (r *ResponsesInspector) Event(data []byte, _ []jsonscan.Loc, emit Emit) Verdict {
+func (r *ResponsesInspector) Event(data []byte, _ []jsonscan.Loc, emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			r.markBlocked(v)
+		}
+	}()
 	if r.blocked.Blocked {
 		return r.blocked
 	}
@@ -177,7 +183,7 @@ func (r *ResponsesInspector) Event(data []byte, _ []jsonscan.Loc, emit Emit) Ver
 			return r.stop(v)
 		}
 	}
-	v := r.inspectWhole(data, binaryEvents[h.typ], emit)
+	v = r.inspectWhole(data, binaryEvents[h.typ], emit)
 	if v.Blocked {
 		return r.stop(v)
 	}
@@ -318,7 +324,13 @@ func (r *ResponsesInspector) inspectWhole(data []byte, binary bool, emit Emit) V
 }
 
 // Finish ends the stream (upstream closed): everything held is released.
-func (r *ResponsesInspector) Finish(emit Emit) Verdict {
+func (r *ResponsesInspector) Finish(emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			r.markBlocked(v)
+		}
+	}()
 	if r.blocked.Blocked {
 		return r.blocked
 	}
@@ -339,7 +351,13 @@ func (r *ResponsesInspector) HeldSince() (t0 time.Time, ok bool) {
 }
 
 // Expire is the max-hold timer.
-func (r *ResponsesInspector) Expire(emit Emit) Verdict {
+func (r *ResponsesInspector) Expire(emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			r.markBlocked(v)
+		}
+	}()
 	if r.blocked.Blocked {
 		return r.blocked
 	}

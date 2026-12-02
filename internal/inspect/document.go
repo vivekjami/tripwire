@@ -74,8 +74,12 @@ type Doc struct {
 // Inspect examines every LocAny location of a ScanAll result, plus the application-data leaves
 // of p.Leaves (which replace the plain locations they cover). The document must outlive the
 // returned edits (they point into scratch memory valid until the next call).
-func (d *Doc) Inspect(doc []byte, locs []jsonscan.Loc, p DocParams) DocResult {
-	var res DocResult
+func (d *Doc) Inspect(doc []byte, locs []jsonscan.Loc, p DocParams) (res DocResult) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = DocResult{Verdict: panicVerdict()}
+		}
+	}()
 	res.Clean = true
 	d.edits, d.arena, d.rr = d.edits[:0], d.arena[:0], d.rr[:0]
 	li := 0

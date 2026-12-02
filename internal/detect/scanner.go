@@ -67,6 +67,9 @@ var _ Scanner = (*T1)(nil)
 
 // Feed implements Scanner.
 func (t *T1) Feed(window []byte, final bool) ([]Span, int) {
+	if PanicInjector != nil {
+		PanicInjector(window)
+	}
 	t.w.scan(window, t.st.ring[:t.st.ringLen], final, t.st.prevAlnum, t.st.prevDigit)
 	safe := t.w.safe
 	if n := len(t.w.dets); n > 0 && safe < t.w.dets[n-1].End {

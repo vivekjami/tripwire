@@ -286,7 +286,13 @@ type locOut struct {
 
 // Event processes one event payload (a JSON document already validated by the
 // scanner, with its locations) and calls emit zero or more times.
-func (c *ChatInspector) Event(data []byte, locs []jsonscan.Loc, emit Emit) Verdict {
+func (c *ChatInspector) Event(data []byte, locs []jsonscan.Loc, emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			c.markBlocked(v)
+		}
+	}()
 	if c.blocked.Blocked {
 		return c.blocked
 	}
@@ -492,7 +498,13 @@ func (c *ChatInspector) flushChoice(cs *choiceState, outs []locOut) ([]synthItem
 }
 
 // Finish ends the whole stream ([DONE] or end of input): every choice is flushed.
-func (c *ChatInspector) Finish(emit Emit) Verdict {
+func (c *ChatInspector) Finish(emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			c.markBlocked(v)
+		}
+	}()
 	if c.blocked.Blocked {
 		return c.blocked
 	}
@@ -536,7 +548,13 @@ func (c *ChatInspector) streams(cs *choiceState) []*textStream {
 
 // Expire implements the max-hold timer: every stream whose held bytes are older
 // than MaxHold is resolved as-is and the released text is emitted.
-func (c *ChatInspector) Expire(emit Emit) Verdict {
+func (c *ChatInspector) Expire(emit Emit) (v Verdict) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v = panicVerdict()
+			c.markBlocked(v)
+		}
+	}()
 	if c.blocked.Blocked {
 		return c.blocked
 	}

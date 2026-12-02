@@ -79,6 +79,9 @@ func (s *Server) newInspection() (*inspection, error) {
 	if in.stage3, err = newStage3(c.Inspect.Stage3, m); err != nil {
 		return nil, err
 	}
+	dp := prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_detector_panics_total", Help: "Detector panics recovered per stream or request (each failed closed)."})
+	m.MustRegister(dp)
+	inspect.OnDetectorPanic = func() { dp.Inc() }
 	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })
 	if in.vault, err = newVault(c.Inspect.Vault, m); err != nil {
 		return nil, err
@@ -291,6 +294,9 @@ func (in *inspection) prime(body []byte, tenant string, ver uint32) {
 // writeBlocked answers a blocked request or response. The body names the class
 // and rule but never echoes any part of the matched value.
 func writeBlocked(w http.ResponseWriter, r *http.Request, status int, code string, v inspect.Verdict, rule string) {
+	if v.Reason == inspect.ReasonDetectorPanic { // a failure of ours, not a policy decision: fail closed with a 5xx
+		status, code = http.StatusInternalServerError, "tw_inspection_failed"
+	}
 	type errBody struct {
 		Message   string `json:"message"`
 		Type      string `json:"type"`
