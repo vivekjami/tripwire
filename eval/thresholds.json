@@ -1,0 +1,130 @@
+{
+  "classes": {
+    "CUSTOM.DICT": {
+      "on_uncertain": "record",
+      "tau_hi": 90.0,
+      "tau_lo": 90.0
+    },
+    "FIN.IBAN": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "FIN.US_ROUTING": {
+      "on_uncertain": "record",
+      "tau_hi": 95.0,
+      "tau_lo": 95.0
+    },
+    "GOV.IN_AADHAAR": {
+      "on_uncertain": "record",
+      "tau_hi": 97.0,
+      "tau_lo": 97.0
+    },
+    "GOV.IN_PAN": {
+      "on_uncertain": "record",
+      "tau_hi": 80.0,
+      "tau_lo": 80.0
+    },
+    "GOV.US_SSN": {
+      "on_uncertain": "record",
+      "tau_hi": 97.0,
+      "tau_lo": 97.0
+    },
+    "LABEL.CONFIDENTIAL": {
+      "on_uncertain": "record",
+      "tau_hi": 90.0,
+      "tau_lo": 90.0
+    },
+    "PCI.CVV": {
+      "on_uncertain": "record",
+      "tau_hi": 95.0,
+      "tau_lo": 95.0
+    },
+    "PCI.EXPIRY": {
+      "on_uncertain": "record",
+      "tau_hi": 90.0,
+      "tau_lo": 90.0
+    },
+    "PCI.PAN": {
+      "on_uncertain": "record",
+      "tau_hi": 87.0,
+      "tau_lo": 87.0
+    },
+    "PII.CONTACT.EMAIL": {
+      "on_uncertain": "record",
+      "tau_hi": 90.0,
+      "tau_lo": 90.0
+    },
+    "PII.CONTACT.PHONE": {
+      "on_uncertain": "record",
+      "tau_hi": 70.0,
+      "tau_lo": 70.0
+    },
+    "SECRET.ANTHROPIC": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.AWS_ACCESS_KEY": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.AWS_SECRET": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.GENERIC": {
+      "on_uncertain": "record",
+      "tau_hi": 65.0,
+      "tau_lo": 65.0
+    },
+    "SECRET.GITHUB_TOKEN": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.GOOGLE_API": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.JWT": {
+      "on_uncertain": "record",
+      "tau_hi": 89.0,
+      "tau_lo": 89.0
+    },
+    "SECRET.OPENAI": {
+      "on_uncertain": "record",
+      "tau_hi": 87.0,
+      "tau_lo": 87.0
+    },
+    "SECRET.PRIVATE_KEY": {
+      "on_uncertain": "record",
+      "tau_hi": 98.0,
+      "tau_lo": 98.0
+    },
+    "SECRET.SLACK": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.STRIPE": {
+      "on_uncertain": "record",
+      "tau_hi": 92.0,
+      "tau_lo": 92.0
+    },
+    "SECRET.URL_CRED": {
+      "on_uncertain": "record",
+      "tau_hi": 95.0,
+      "tau_lo": 95.0
+    }
+  },
+  "default": {
+    "on_uncertain": "act",
+    "tau_hi": 85.0,
+    "tau_lo": 85.0
+  },
+  "version": 1
+}

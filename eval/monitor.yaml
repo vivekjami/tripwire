@@ -1,0 +1,9 @@
+# Classes that miss their per-class false-positive target on the dev split and therefore run in
+# monitor mode (detections are recorded, not enforced), each with the reason. The gate warns about
+# these instead of failing. Remove an entry when the class meets its target again.
+monitor:
+  PCI.PAN: >-
+    0.25 FP per 1,000 benign requests against a target of 0.10: a 13-digit run inside a hexadecimal
+    digest (sha256 and similar) passes Luhn by chance one time in ten. The strict tier scans digits that
+    are glued to letters on purpose (a key written straight after a card number must not slip through,
+    AMD-035), so this is the price of that recall. Context rules in stage 3 are the planned fix.

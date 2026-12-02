@@ -260,8 +260,8 @@ func keywordBefore(b []byte, k int) string {
 // keyword is uncertain (65), a mixed one is likelier (80), a long high-entropy value after any
 // keyword is near-certain (90). Stage 3 and the thresholds decide what the grades mean.
 func secretValue(kw string, v []byte) (Class, uint8, bool) {
-	if len(v) == 0 || v[0] == '[' || v[0] == '*' || v[0] == '$' || v[0] == '{' || v[0] == '<' || v[0] == '%' {
-		return 0, 0, false // labels, masks, templates
+	if len(v) == 0 || isTemplateValue(v) {
+		return 0, 0, false // redaction labels, masks, placeholders and template variables
 	}
 	low := make([]byte, len(v))
 	for i := range v {
@@ -318,6 +318,39 @@ func secretValue(kw string, v []byte) (Class, uint8, bool) {
 		}
 	}
 	return 0, 0, false
+}
+
+// isTemplateValue recognises values that stand for a secret rather than being one: redaction labels,
+// all-star masks, ${VAR} / $(cmd) / $VAR substitutions, {{ templates }}, <placeholders> and %VAR%.
+func isTemplateValue(v []byte) bool {
+	switch v[0] {
+	case '[':
+		return len(v) >= 9 && string(v[:9]) == "[REDACTED"
+	case '*':
+		for _, c := range v {
+			if c != '*' {
+				return false
+			}
+		}
+		return true
+	case '$':
+		if len(v) >= 2 && (v[1] == '{' || v[1] == '(') {
+			return true
+		}
+		for _, c := range v[1:] {
+			if !(upperAlpha(c) || isDig(c) || c == '_') {
+				return false
+			}
+		}
+		return len(v) > 1
+	case '{':
+		return len(v) >= 2 && (v[1] == '{' || v[1] == '%')
+	case '<':
+		return v[len(v)-1] == '>'
+	case '%':
+		return len(v) > 2 && v[len(v)-1] == '%'
+	}
+	return false
 }
 
 // entropy is the Shannon entropy of b in bits per byte.

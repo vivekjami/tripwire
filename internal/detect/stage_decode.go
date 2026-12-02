@@ -62,8 +62,8 @@ func (d *DecodeScan) Scan(prefix, w []byte, final bool) ([]Span, int) {
 			}
 			break
 		}
-		if cl, ok := d.examine(b[i:e]); ok {
-			spans = append(spans, Span{Class: cl, Start: i, End: e, Conf: 80})
+		if cl, conf, ok := d.examine(b[i:e]); ok {
+			spans = append(spans, Span{Class: cl, Start: i, End: e, Conf: conf})
 		}
 		i = e
 	}
@@ -75,19 +75,19 @@ func (d *DecodeScan) Scan(prefix, w []byte, final bool) ([]Span, int) {
 }
 
 // examine decodes token up to the depth limit and reports the first strong detection inside.
-func (d *DecodeScan) examine(tok []byte) (Class, bool) {
+func (d *DecodeScan) examine(tok []byte) (Class, uint8, bool) {
 	cur := tok
 	for depth := 0; depth < decodeMaxDepth; depth++ {
 		next, ok := d.decodeOnce(cur, depth)
 		if !ok {
-			return 0, false
+			return 0, 0, false
 		}
-		if cl, hit := d.scanDecoded(next); hit {
-			return cl, true
+		if cl, conf, hit := d.scanDecoded(next); hit {
+			return cl, conf, true
 		}
 		cur = append([]byte(nil), next...) // a second level starts from this level's text
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 func (d *DecodeScan) decodeOnce(tok []byte, depth int) ([]byte, bool) {
@@ -151,20 +151,22 @@ func (d *DecodeScan) keep(p []byte) ([]byte, bool) {
 	return p, true
 }
 
-func (d *DecodeScan) scanDecoded(p []byte) (Class, bool) {
+// scanDecoded returns the class and confidence of the first strong detection in decoded text. The
+// confidence is the inner one less 3: a value found behind an encoding is slightly less certain.
+func (d *DecodeScan) scanDecoded(p []byte) (Class, uint8, bool) {
 	for _, x := range d.det.Detect(p) {
 		if x.Conf >= 80 && !x.KeywordOnly() {
-			return x.Class, true
+			return x.Class, x.Conf - 3, true
 		}
 	}
 	d.t3.Opt = T3Options{NoEmail: true, NoPhone: true, NoINPAN: true}
 	spans, _ := d.t3.Scan(nil, p, true)
 	for _, x := range spans {
 		if x.Class == SecretURLCred || x.Class == SecretGeneric || x.Class == SecretAWSSecret {
-			return x.Class, true
+			return x.Class, x.Conf - 3, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 func countPercent(b []byte) int {

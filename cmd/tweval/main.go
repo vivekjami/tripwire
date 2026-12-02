@@ -1,4 +1,10 @@
-// Command tweval runs end-to-end ground-truth evaluations against a running gateway.
+// Command tweval runs evaluations.
+//
+//	tweval detect -split dev ...   measure the detection pipeline on the evaluation set (WP3.5)
+//	tweval gate ...                fail when the dev split regresses against the recorded baseline
+//	tweval stream ...              end-to-end ground-truth streams against a running gateway (below)
+//
+// The stream mode runs end-to-end ground-truth evaluations against a running gateway.
 //
 //	tweval stream -target http://gw:8080 -key $KEY -ground-truth gt.jsonl -streams 100000
 //
@@ -23,8 +29,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "detect":
+			os.Exit(runDetect(os.Args[2:]))
+		case "gate":
+			os.Exit(runGate(os.Args[2:]))
+		}
+	}
 	if len(os.Args) < 2 || os.Args[1] != "stream" {
-		fmt.Fprintln(os.Stderr, "usage: tweval stream [flags]")
+		fmt.Fprintln(os.Stderr, "usage: tweval stream|detect|gate [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("stream", flag.ExitOnError)

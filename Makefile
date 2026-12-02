@@ -35,6 +35,19 @@ vuln: ## govulncheck
 	@command -v govulncheck >/dev/null && govulncheck ./... || echo "govulncheck not installed (make tools); skipping"
 
 # ---- tests -------------------------------------------------------------------
+.PHONY: eval-gate
+eval-gate: ## detection eval on the dev split: fail on a per-class regression
+	$(GO) run ./cmd/tweval gate
+
+.PHONY: eval-dev
+eval-dev: ## full dev report (Markdown) with bootstrap CIs
+	$(GO) run ./cmd/tweval detect -split dev -n 100000 -md bench/results/eval-dev.md -out bench/results/eval-dev.json
+
+.PHONY: calibrate
+calibrate: ## regenerate eval/thresholds.json from dev candidates (dev only)
+	$(GO) run ./cmd/tweval detect -split dev -thresholds '' -candidates /tmp/tw-candidates.jsonl -md /dev/null -out /dev/null
+	python3 tools/calibrate.py /tmp/tw-candidates.jsonl -o eval/thresholds.json --precision-hi 0.97 --precision-lo 0.5 --min-samples 100
+
 .PHONY: test
 test: ## unit + integration tests with the race detector (short: skips ~40 s of self-validation)
 	$(GO) test -race -short ./...

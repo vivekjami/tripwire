@@ -18,15 +18,15 @@ from collections import defaultdict
 
 
 def pav(xs, ys):
-    """Isotonic (non-decreasing) fit of ys over xs sorted ascending. Returns [(x_max_of_block, mean)]."""
-    blocks = []  # [sum, count, x_max]
+    """Isotonic (non-decreasing) fit of ys over xs sorted ascending. Returns [(x_min_of_block, mean)]:
+    every conf from a block's smallest value up to the next block's has that block's calibrated precision."""
+    blocks = []  # [sum, count, x_min]
     for x, y in sorted(zip(xs, ys)):
         blocks.append([y, 1, x])
         while len(blocks) > 1 and blocks[-2][0] / blocks[-2][1] > blocks[-1][0] / blocks[-1][1]:
-            s, n, xm = blocks.pop()
+            s, n, _ = blocks.pop()
             blocks[-1][0] += s
             blocks[-1][1] += n
-            blocks[-1][2] = xm
     return [(b[2], b[0] / b[1]) for b in blocks]
 
 

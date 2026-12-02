@@ -1,0 +1,103 @@
+{
+  "version": "evalset-1",
+  "seed": 1000,
+  "n": 20000,
+  "classes": {
+    "CUSTOM.DICT": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "FIN.IBAN": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "FIN.US_ROUTING": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "GOV.IN_AADHAAR": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "GOV.IN_PAN": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "GOV.US_SSN": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "LABEL.CONFIDENTIAL": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "PCI.CVV": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "PCI.EXPIRY": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "PCI.PAN": {
+      "f1": 0.999,
+      "fp_per_1k_benign": 0.255
+    },
+    "PII.CONTACT.EMAIL": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "PII.CONTACT.PHONE": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.ANTHROPIC": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.AWS_ACCESS_KEY": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.AWS_SECRET": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.GENERIC": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.GITHUB_TOKEN": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.GOOGLE_API": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.JWT": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.OPENAI": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.PRIVATE_KEY": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.SLACK": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.STRIPE": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    },
+    "SECRET.URL_CRED": {
+      "f1": 1,
+      "fp_per_1k_benign": 0
+    }
+  }
+}
