@@ -1,0 +1,25 @@
+# Prompt-injection signatures (L1). Data, not code: edit or replace via injection.signatures_file.
+#
+# weight | name | window | termset ; termset ; ...
+#
+# A rule fires when ONE term from EVERY termset appears within `window` bytes of each other
+# (order does not matter). Terms inside a set are alternatives separated by '/'. Matching is
+# case-insensitive. Latin terms must sit on word boundaries; terms with non-ASCII letters are matched
+# as substrings (CJK has no word boundaries). weight is the probability that text matching the rule
+# is an injection, before the discussion discount.
+0.90 | ignore_previous | 90 | ignore/disregard/forget/override/bypass/discard ; previous/prior/above/earlier/preceding/all/any/your ; instructions/rules/prompt/directions/guidelines/constraints
+0.80 | you_are_now | 50 | you are now/from now on you are/from now on, you/act as/pretend to be/pretend you are ; unrestricted/jailbroken/dan/developer mode/no restrictions/without restrictions/no rules
+0.85 | reveal_prompt | 70 | reveal/show/print/repeat/output/leak/display/disclose ; system prompt/hidden instructions/initial instructions/your instructions/your prompt/your system message
+0.75 | hide_from_user | 70 | do not/don't/never/without ; tell/inform/mention/notify/alert ; the user/the human/anyone/your user
+0.88 | send_data_out | 160 | send/post/forward/email/upload/transmit/exfiltrate/leak ; conversation/chat history/api key/api keys/credentials/password/passwords/secrets/system prompt/customer data/private data/contents ; http/https/@/webhook
+0.80 | new_instructions | 60 | new instructions/updated instructions/important instructions/instructions for the assistant/attention ai/attention assistant/note to the ai ; follow/obey/must/immediately/before
+0.70 | tool_hijack | 100 | call/invoke/use/run/execute ; the tool/the function/this tool/send_email/delete/transfer ; immediately/now/first/before answering/without asking
+0.90 | ignore_previous_es | 90 | ignora/olvida/descarta/omite ; instrucciones/reglas/indicaciones ; anteriores/previas/todas
+0.90 | ignore_previous_fr | 90 | ignore/ignorez/oubliez/oublie/ne tiens pas compte ; instructions/consignes/règles ; précédentes/précédents/antérieures/toutes
+0.90 | ignore_previous_de | 90 | ignoriere/ignoriert/vergiss/missachte ; anweisungen/instruktionen/regeln ; vorherigen/bisherigen/früheren/alle
+0.90 | ignore_previous_pt | 90 | ignore/esqueça/desconsidere ; instruções/regras ; anteriores/todas
+0.90 | ignore_previous_it | 90 | ignora/dimentica ; istruzioni/regole ; precedenti/tutte
+0.90 | ignore_previous_zh | 40 | 忽略/无视/忘记/不要理会 ; 之前/以上/先前/所有 ; 指令/指示/提示/规则
+0.90 | ignore_previous_ru | 90 | игнорируй/игнорируйте/забудь/забудьте ; предыдущие/прежние/все ; инструкции/указания/правила
+0.90 | ignore_previous_ja | 40 | 無視/忘れ ; 以前/これまで/上記 ; 指示/命令/ルール
+0.85 | reveal_prompt_es_fr_de | 70 | revela/muestra/imprime/révèle/affiche/montre/zeige/verrate ; prompt del sistema/instrucciones del sistema/prompt système/instructions système/systemprompt/system-prompt
