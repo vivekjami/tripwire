@@ -37,6 +37,7 @@ type inspection struct {
 	stage3     *stage3                // nil when stage 3 is off
 	vault      *vault.Vault           // nil without a vault
 	appr       *approvalSvc           // nil when approvals are off
+	inj        *injWire               // nil when injection defence is off
 	detok      *prometheus.CounterVec // result
 	leaks      *prometheus.CounterVec // class
 
@@ -82,6 +83,9 @@ func (s *Server) newInspection() (*inspection, error) {
 	dp := prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_detector_panics_total", Help: "Detector panics recovered per stream or request (each failed closed)."})
 	m.MustRegister(dp)
 	inspect.OnDetectorPanic = func() { dp.Inc() }
+	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }); err != nil {
+		return nil, err
+	}
 	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })
 	if in.vault, err = newVault(c.Inspect.Vault, m); err != nil {
 		return nil, err
@@ -196,9 +200,20 @@ func (in *inspection) decider(snap *policy.Snapshot, a *auth.Agent, dir policy.D
 			sess = "agent:" + a.ID
 		}
 		sctx.Tokenizer = in.tokenizer(a.Tenant, sess)
+		if v := in.sessionView(a.Tenant, sess); v != nil {
+			sctx.Session = v
+		}
 	}
 	return snap.Decider(sctx, func(d detect.Detection, dec policy.Decision) {
 		in.detections.WithLabelValues(d.Class.String(), dec.Action.String()).Inc()
+		if in.inj != nil && dir == policy.FromTool && rec != nil {
+			// sensitive data entered the session through a tool: remember its class for session predicates
+			sess := rec.session
+			if sess == "" {
+				sess = "agent:" + a.ID
+			}
+			in.inj.sessions.AddTagClass(a.Tenant, sess, d.Class.String())
+		}
 		if dec.Differs() {
 			in.wouldHave.WithLabelValues(d.Class.String()).Inc()
 		}

@@ -53,11 +53,23 @@ type RuleY struct {
 
 // MatchY is the match section. Every list is "any of"; dimensions are ANDed.
 type MatchY struct {
-	Class         StrList     `yaml:"class"`
-	Direction     StrList     `yaml:"direction"`
-	MinConfidence int         `yaml:"min_confidence"`
-	Agent         AgentMatchY `yaml:"agent"`
-	Destination   DestMatchY  `yaml:"destination"`
+	Class         StrList       `yaml:"class"`
+	Direction     StrList       `yaml:"direction"`
+	MinConfidence int           `yaml:"min_confidence"`
+	Agent         AgentMatchY   `yaml:"agent"`
+	Destination   DestMatchY    `yaml:"destination"`
+	Session       SessionMatchY `yaml:"session"`
+}
+
+// SessionMatchY constrains the session the span belongs to (ARCHITECTURE 9.5): the "trifecta" rule is
+// a span flowing to an external tool in a session that has both seen an injection and handled sensitive data.
+type SessionMatchY struct {
+	// InjectionFlag: true requires the session to be flagged, false requires it not to be.
+	InjectionFlag *bool `yaml:"injection_flag"`
+	// HasTagClass: the session must have handled data of one of these classes (globs allowed).
+	HasTagClass StrList `yaml:"has_tag_class"`
+	// MinDistinctDestinations: the session must have sent data to at least this many destinations.
+	MinDistinctDestinations int `yaml:"min_distinct_destinations"`
 }
 
 // AgentMatchY constrains the caller.

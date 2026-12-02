@@ -119,6 +119,16 @@ type Input struct {
 	Dest      Destination
 	// Approved says a valid one-time grant covers this call: require_approval rules are skipped.
 	Approved bool
+	// Session is the state of the session the span belongs to (nil: nothing is known).
+	Session SessionView
+}
+
+// SessionView is what session predicates read. Phase 3 supplies an in-memory implementation; the
+// session manager and lineage store (Phase 4) replace it without changing the rules.
+type SessionView interface {
+	InjectionFlag() bool
+	HasTagClass(class string) bool
+	DistinctDestinations() int
 }
 
 // Decision is the outcome for one span.

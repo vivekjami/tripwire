@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vivekjami/tripwire/internal/auth"
+	"github.com/vivekjami/tripwire/internal/injection"
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/mcp"
@@ -292,6 +293,9 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec := decisionLog{session: sessionID(r, ag)}
 		snap := in.pol.Load()
 		dest := policy.Destination{Kind: "tool", Name: name, Tier: tierOf(up.Tier)}
+		if in.inj != nil && dest.Tier != policy.TierInternal && msg.Method == "tools/call" {
+			in.inj.sessions.AddDestination(ag.Tenant, rec.session, name)
+		}
 		dr, err := in.inspectData(body, snap, ag, policy.ToTool, dest, &rec, appData{leaves: mcpAppData(body, a.lim)})
 		if err != nil {
 			a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
@@ -623,7 +627,7 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 	if !in.on {
 		return data, false, false
 	}
-	var rec decisionLog
+	rec := decisionLog{session: sessionID(c.r, c.ag)}
 	snap := in.pol.Load()
 	dest := policy.Destination{Kind: "tool", Name: c.server, Tier: tierOf(a.servers[c.server].Tier)}
 	// A server's own requests (2025-11-25 sampling and elicitation) are judged by where their
@@ -661,6 +665,18 @@ func (c *mcpReply) process(data []byte) (out []byte, blocked bool, bad bool) {
 		in.blocks.WithLabelValues("response", v.Reason.String()).Inc()
 		return nil, true, false
 	}
+	// What a tool returned is untrusted input to the model: look for injected instructions in it.
+	if in.inj != nil && (isResp || dir == policy.ToModel) {
+		tool := ""
+		if isResp && c.req.Method == "tools/call" {
+			tool, _ = c.req.Param("name")
+		}
+		body := data
+		if dr.changed {
+			body = dr.body
+		}
+		in.inj.analyze(jsonText(body, 256<<10), injection.Source{Kind: injection.SrcToolResult, Server: c.server, Tool: tool, CallID: string(c.req.ID)}, c.ag.Tenant, rec.session)
+	}
 	if dr.changed {
 		m2, pe := mcp.ParseMessage(dr.body)
 		if pe != nil || (isResp && !bytes.Equal(m2.ID, msg.ID)) || (!isResp && m2.Method != msg.Method) {
@@ -688,6 +704,13 @@ func (c *mcpReply) filterTools(data []byte) ([]byte, error) {
 	for _, t := range tr.Tools {
 		name := mcp.ToolName(t)
 		changed, _ := a.pins.Observe(c.server, t)
+		if in := a.s.insp; in.inj != nil {
+			// a tool description is read by the model: it is an injection surface of its own
+			in.inj.analyze(jsonText(t, 64<<10), injection.Source{Kind: injection.SrcToolDesc, Server: c.server, Tool: name}, c.ag.Tenant, sessionID(c.r, c.ag))
+			if changed {
+				in.inj.pinFinding(c.server, name, a.pins.Diff(c.server, name), c.ag.Tenant, sessionID(c.r, c.ag))
+			}
+		}
 		if changed {
 			a.m.pins.Inc()
 			a.log.Warn("mcp: tool definition changed since it was pinned", "server", c.server, "tool", name,

@@ -50,6 +50,9 @@ func (r *crule) residual(in *Input, ci int) bool {
 	if r.has && (a == nil || !a.Clearances.Has(ci)) {
 		return false
 	}
+	if !r.sess.matches(in.Session) {
+		return false
+	}
 	if len(r.destKinds) > 0 && !contains(r.destKinds, in.Dest.Kind) {
 		return false
 	}

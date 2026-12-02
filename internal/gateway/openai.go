@@ -18,6 +18,7 @@ import (
 
 	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/config"
+	"github.com/vivekjami/tripwire/internal/injection"
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/obs"
@@ -360,6 +361,9 @@ func (a *chatAPI) relayBounded(w http.ResponseWriter, r *http.Request, ctx conte
 			return
 		}
 		raw = dr.body
+		if in.inj != nil {
+			in.inj.analyze(jsonText(raw, 256<<10), injection.Source{Kind: injection.SrcModelOutput}, ag.Tenant, rec.session)
+		}
 		if dr.res.Clean {
 			in.prime(raw, ag.Tenant, snap.Version) // the client will resend this text next turn
 		}

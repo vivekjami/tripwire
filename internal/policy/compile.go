@@ -31,6 +31,7 @@ type crule struct {
 	agentIDs, tenants, groups []string
 	lacks, has                bool
 	destKinds, destNames      []string
+	sess                      sessionPred
 
 	line int
 }
@@ -199,8 +200,33 @@ func Parse(raw []byte, tax *Taxonomy) (*Snapshot, Problems) {
 		if am.LacksClearance && am.HasClearance {
 			add(line("match", "agent"), p+".match.agent", "lacks_clearance and has_clearance cannot both be set (the rule could never match)", false)
 		}
+		sm := ry.Match.Session
+		if sm.InjectionFlag != nil {
+			r.sess.flag = 1
+			if !*sm.InjectionFlag {
+				r.sess.flag = -1
+			}
+		}
+		for _, pat := range sm.HasTagClass {
+			set, ok := tax.Expand(pat)
+			if !ok {
+				add(line("match", "session", "has_tag_class"), p+".match.session.has_tag_class", fmt.Sprintf("pattern %q matches no class in the taxonomy", pat), false)
+			}
+			for ci := 0; ci < tax.Len(); ci++ {
+				if set.Has(ci) {
+					r.sess.tags = append(r.sess.tags, tax.Name(ci))
+				}
+			}
+		}
+		if sm.MinDistinctDestinations < 0 {
+			add(line("match", "session", "min_distinct_destinations"), p+".match.session.min_distinct_destinations", "must not be negative", false)
+		}
+		r.sess.dests = sm.MinDistinctDestinations
 		// specificity: how many dimensions the rule constrains
 		spec := 0
+		if r.sess.any() {
+			spec++
+		}
 		if r.classes != allClassSet(tax) {
 			spec++
 		}
@@ -344,6 +370,9 @@ func superset(a, b *crule) bool {
 	if a.lacks && !b.lacks || a.has && !b.has {
 		return false
 	}
+	if a.sess.any() && !a.sess.equal(b.sess) { // a is more specific in the session dimension unless it is the same
+		return false
+	}
 	return true
 }
 
@@ -365,6 +394,52 @@ func subsetStr(sub, sup []string) bool {
 			}
 		}
 		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// sessionPred is the session part of a rule.
+type sessionPred struct {
+	flag  int8 // 0: not constrained, 1: must be flagged, -1: must not be
+	tags  []string
+	dests int
+}
+
+func (p sessionPred) any() bool { return p.flag != 0 || len(p.tags) > 0 || p.dests > 0 }
+
+func (p sessionPred) equal(q sessionPred) bool {
+	if p.flag != q.flag || p.dests != q.dests || !subsetStr(p.tags, q.tags) || !subsetStr(q.tags, p.tags) {
+		return false
+	}
+	return true
+}
+
+// matches evaluates the predicate against a session view (nil = an unknown, empty session).
+func (p sessionPred) matches(v SessionView) bool {
+	if !p.any() {
+		return true
+	}
+	flagged, dests := false, 0
+	if v != nil {
+		flagged, dests = v.InjectionFlag(), v.DistinctDestinations()
+	}
+	if p.flag == 1 && !flagged || p.flag == -1 && flagged || dests < p.dests {
+		return false
+	}
+	if len(p.tags) > 0 {
+		if v == nil {
+			return false
+		}
+		ok := false
+		for _, t := range p.tags {
+			if v.HasTagClass(t) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			return false
 		}
 	}

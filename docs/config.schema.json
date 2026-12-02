@@ -220,6 +220,33 @@
         "hosted_mcp": {
           "type": "string"
         },
+        "injection": {
+          "additionalProperties": false,
+          "properties": {
+            "allowed_hosts": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "fingerprint_key_file": {
+              "type": "string"
+            },
+            "flag_threshold": {
+              "type": "number"
+            },
+            "report_threshold": {
+              "type": "number"
+            },
+            "signatures_file": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "max_hold": {
           "description": "Go duration, e.g. 5s",
           "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",

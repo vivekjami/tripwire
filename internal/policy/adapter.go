@@ -12,6 +12,8 @@ type SpanContext struct {
 	Tokenizer func(c detect.Class, value []byte) ([]byte, bool)
 	// Approved says a one-time grant covers this call.
 	Approved bool
+	// Session is the state of the session (nil: unknown).
+	Session SessionView
 }
 
 // Record receives every decision (for lineage and the shadow report). It runs on
@@ -22,7 +24,7 @@ type Record func(d detect.Detection, dec Decision)
 // stream/message. A request captures one Snapshot and one Decider.
 func (s *Snapshot) Decider(ctx SpanContext, rec Record) detect.Decider {
 	return detect.DeciderFunc(func(d detect.Detection) detect.Decision {
-		dec := s.Decide(Input{Class: d.Class, Conf: d.Conf, Direction: ctx.Dir, Agent: ctx.Agent, Dest: ctx.Dest, Approved: ctx.Approved})
+		dec := s.Decide(Input{Class: d.Class, Conf: d.Conf, Direction: ctx.Dir, Agent: ctx.Agent, Dest: ctx.Dest, Approved: ctx.Approved, Session: ctx.Session})
 		if rec != nil {
 			rec(d, dec)
 		}

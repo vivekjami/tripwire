@@ -529,3 +529,54 @@ func TestGoldenTestsRunAtLoadAndRejectAPolicyThatBreaksThem(t *testing.T) {
 		}
 	}
 }
+
+type fakeSession struct {
+	flag  bool
+	tags  map[string]bool
+	dests int
+}
+
+func (f fakeSession) InjectionFlag() bool       { return f.flag }
+func (f fakeSession) HasTagClass(c string) bool { return f.tags[c] }
+func (f fakeSession) DistinctDestinations() int { return f.dests }
+
+// The trifecta: an external tool receiving a card number in a session that has read an injection and
+// handled card data is stopped for approval; the same span in a clean session is not.
+func TestSessionPredicatesTheTrifectaRule(t *testing.T) {
+	src := "version: 1\nrules:\n" +
+		"  - {id: trifecta, match: {class: PCI.PAN, direction: [to_tool], destination: {tier: [external]}, session: {injection_flag: true, has_tag_class: [PCI.*]}}, action: require_approval}\n" +
+		"  - {id: spread, match: {class: PCI.PAN, direction: [to_tool], session: {min_distinct_destinations: 3}}, action: block}\n" +
+		"  - {id: default-pan, match: {class: PCI.PAN, direction: [to_tool]}, action: redact}\n"
+	snap, ps := Parse([]byte(src), tax(t))
+	if snap == nil {
+		t.Fatal(ps.Error())
+	}
+	in := Input{Class: detect.PCIPAN, Conf: 99, Direction: ToTool, Dest: Destination{Kind: "tool", Name: "send_email", Tier: TierExternal}}
+	for _, c := range []struct {
+		name string
+		s    SessionView
+		want Action
+		rule string
+	}{
+		{"unknown session", nil, Redact, "default-pan"},
+		{"clean session", fakeSession{tags: map[string]bool{"PCI.PAN": true}}, Redact, "default-pan"},
+		{"injected but no sensitive data seen", fakeSession{flag: true}, Redact, "default-pan"},
+		{"sensitive data but no injection", fakeSession{tags: map[string]bool{"PCI.PAN": true}}, Redact, "default-pan"},
+		{"injected and handled card data", fakeSession{flag: true, tags: map[string]bool{"PCI.PAN": true}}, RequireApproval, "trifecta"},
+		{"many destinations", fakeSession{dests: 3}, Block, "spread"},
+	} {
+		in.Session = c.s
+		d := snap.Decide(in)
+		if d.Action != c.want || d.RuleID != c.rule {
+			t.Errorf("%s: got %s by %q, want %s by %q", c.name, d.Action, d.RuleID, c.want, c.rule)
+		}
+	}
+	// the trifecta rule only fires toward an external destination
+	in.Session, in.Dest.Tier = fakeSession{flag: true, tags: map[string]bool{"PCI.PAN": true}}, TierInternal
+	if d := snap.Decide(in); d.Action != Redact {
+		t.Errorf("internal destination: %s by %q", d.Action, d.RuleID)
+	}
+	if _, ps := Parse([]byte("version: 1\nrules:\n  - {id: a, match: {class: PCI.PAN, session: {has_tag_class: [NOPE.*]}}, action: allow}\n"), tax(t)); !strings.Contains(ps.Error(), "matches no class") {
+		t.Errorf("bad session class accepted: %s", ps.Error())
+	}
+}

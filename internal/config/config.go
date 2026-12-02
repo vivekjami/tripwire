@@ -143,8 +143,25 @@ type Inspect struct {
 	Stage3 Stage3 `yaml:"stage3"`
 	// Vault enables the tokenization vault behind the tokenize policy action.
 	Vault Vault `yaml:"vault"`
+	// Injection configures prompt-injection defence (L0 hidden text, L1 signatures, L3 exfiltration URLs).
+	Injection Injection `yaml:"injection"`
 	// Approvals enables the require_approval action (retry_with_grant). Without it the action denies.
 	Approvals Approvals `yaml:"approvals"`
+}
+
+// Injection configures prompt-injection defence. It records findings and sets the session's injection
+// flag; what a flagged session may do is up to policy rules (match.session.injection_flag).
+type Injection struct {
+	Enabled        bool   `yaml:"enabled"`
+	SignaturesFile string `yaml:"signatures_file"` // replaces the built-in table
+	// AllowedHosts are globs of hosts whose URLs in model output are not suspicious.
+	AllowedHosts []string `yaml:"allowed_hosts"`
+	// FlagThreshold is the combined score at or above which the session is flagged (default 0.7);
+	// ReportThreshold the score at or above which a finding is recorded (default 0.5).
+	FlagThreshold   float64 `yaml:"flag_threshold"`
+	ReportThreshold float64 `yaml:"report_threshold"`
+	// FingerprintKeyFile keys the content fingerprint in findings (default: unkeyed hash).
+	FingerprintKeyFile string `yaml:"fingerprint_key_file"`
 }
 
 // Approvals configures the approvals service and its admin API.

@@ -17,6 +17,7 @@ import (
 	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/injection"
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 	"github.com/vivekjami/tripwire/internal/openai"
@@ -191,6 +192,13 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 			}
 			if us := uint32(stt.HoldMax.Microseconds()); us > rs.holdMaxUS { // longest time any text waited (AMD-021 resolved)
 				rs.holdMaxUS = us
+			}
+		}
+		if ci, ok := p.insp.(*inspect.ChatInspector); ok && in.inj != nil {
+			// what the model wrote: look for URLs that carry data out (the analysis is after the fact for
+			// a stream; it records a finding and flags the session so the next call is judged accordingly)
+			if text, ok := ci.EmittedContent(0); ok {
+				in.inj.analyze(string(text), injection.Source{Kind: injection.SrcModelOutput}, ag.Tenant, p.rec.session)
 			}
 		}
 		if ci, ok := p.insp.(*inspect.ChatInspector); ok && p.primeOK { // a clean, completed stream: the client will resend this text next turn

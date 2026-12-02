@@ -205,6 +205,17 @@ func (c *core) accumulate(ts *textStream, out []byte) {
 	ts.acc = append(ts.acc, out...)
 }
 
+// EmittedContent returns the text the client has been sent for a choice, with whatever was
+// redacted already applied. ok is false when the stream was too long to keep.
+func (c *ChatInspector) EmittedContent(choice int32) ([]byte, bool) {
+	for _, cs := range c.choices {
+		if cs.idx == choice {
+			return cs.content.acc, !cs.content.over
+		}
+	}
+	return nil, false
+}
+
 // FinalContent returns the text the client has been sent for a choice, valid for
 // cache priming only when the stream had no detections at all (the text is then
 // byte-for-byte what the model said, so scanning it again would find nothing).
