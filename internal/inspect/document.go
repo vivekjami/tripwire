@@ -180,6 +180,9 @@ func (d *Doc) value(doc []byte, p DocParams, res *DocResult, it item) bool {
 			return false
 		}
 		dec := p.Decider.Decide(x)
+		if o, ok := p.Decider.(detect.Observer); ok {
+			o.Observe(x, text[x.Start:x.End])
+		}
 		if it.isName && dec.Action == detect.Redact {
 			dec.Action = detect.Block // renaming a member would change the structure (and could collide): fail closed
 		}

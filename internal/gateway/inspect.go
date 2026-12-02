@@ -18,7 +18,9 @@ import (
 	"github.com/vivekjami/tripwire/internal/detect"
 	"github.com/vivekjami/tripwire/internal/inspect"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
+	"github.com/vivekjami/tripwire/internal/lineage"
 	"github.com/vivekjami/tripwire/internal/policy"
+	"github.com/vivekjami/tripwire/internal/session"
 	"github.com/vivekjami/tripwire/internal/vault"
 )
 
@@ -38,6 +40,8 @@ type inspection struct {
 	vault      *vault.Vault           // nil without a vault
 	appr       *approvalSvc           // nil when approvals are off
 	inj        *injWire               // nil when injection defence is off
+	sess       *session.Manager       // session state shared by injection, tokens and lineage
+	link       *lineage.Linker        // nil unless lineage tagging is enabled
 	detok      *prometheus.CounterVec // result
 	leaks      *prometheus.CounterVec // class
 
@@ -83,7 +87,11 @@ func (s *Server) newInspection() (*inspection, error) {
 	dp := prometheus.NewCounter(prometheus.CounterOpts{Name: "tw_detector_panics_total", Help: "Detector panics recovered per stream or request (each failed closed)."})
 	m.MustRegister(dp)
 	inspect.OnDetectorPanic = func() { dp.Inc() }
-	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }, in.stage3); err != nil {
+	in.sess = session.New(session.Limits{})
+	if in.link, err = s.newLinker(in.sess); err != nil {
+		return nil, err
+	}
+	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }, in.stage3, in.sess); err != nil {
 		return nil, err
 	}
 	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })
@@ -187,6 +195,8 @@ func tierOf(name string) policy.Tier {
 type decisionLog struct {
 	blockRule string
 	session   string // token and lineage scope (see sessionID)
+	tool      string // the tool the call or result is about
+	callID    string // the JSON-RPC id or tool-call id
 	approved  bool   // a valid one-time grant covers this call
 }
 
@@ -203,6 +213,9 @@ func (in *inspection) decider(snap *policy.Snapshot, a *auth.Agent, dir policy.D
 		if v := in.sessionView(a.Tenant, sess); v != nil {
 			sctx.Session = v
 		}
+	}
+	if in.link != nil && rec != nil {
+		sctx.Observe = in.linkObserver(a, snap.Version, dir, dest, rec)
 	}
 	return snap.Decider(sctx, func(d detect.Detection, dec policy.Decision) {
 		in.detections.WithLabelValues(d.Class.String(), dec.Action.String()).Inc()

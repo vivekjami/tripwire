@@ -265,6 +265,19 @@ type Lineage struct {
 	FlushInterval time.Duration `yaml:"flush_interval"`
 	Writers       int           `yaml:"writers"`
 	ClickHouse    ClickHouse    `yaml:"clickhouse"`
+	// Tagging fingerprints sensitive values at sources and sinks and emits tag and flow events.
+	Tagging Tagging `yaml:\"tagging\"`
+}
+
+// Tagging configures lineage tagging.
+type Tagging struct {
+	Enabled bool `yaml:\"enabled\"`
+	// MasterKeyFile holds at least 32 random bytes (raw, or 64+ hex characters); the fingerprint keys derive from it.
+	MasterKeyFile string `yaml:\"master_key_file\"`
+	// KeyringFile stores the per-tenant key epochs (salts). Retiring an epoch is cryptographic erasure.
+	KeyringFile string `yaml:\"keyring_file\"`
+	// Linkability is tenant (the same value gets the same tag in every session, the default) or session.
+	Linkability string `yaml:\"linkability\"`
 }
 
 // ClickHouse is the native-protocol endpoint of the lineage store.

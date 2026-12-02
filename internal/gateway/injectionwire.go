@@ -31,7 +31,7 @@ type injWire struct {
 	last []injection.Finding // a small ring for tests and the admin view
 }
 
-func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any), st3 *stage3) (*injWire, error) {
+func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any), st3 *stage3, sessions injection.SessionState) (*injWire, error) {
 	fc := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_injection_findings_total", Help: "Injection findings recorded, by the layer that produced the evidence."}, []string{"layer"})
 	for _, l := range []string{"L0", "L1", "L3", "pin_diff"} {
 		fc.WithLabelValues(l)
@@ -70,7 +70,7 @@ func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, 
 	if err != nil {
 		return nil, err
 	}
-	w := &injWire{an: an, sessions: &injection.MemSessions{}, flagAt: c.FlagThreshold, reportAt: c.ReportThreshold, findings: fc, flags: fl, log: log}
+	w := &injWire{an: an, sessions: sessions, flagAt: c.FlagThreshold, reportAt: c.ReportThreshold, findings: fc, flags: fl, log: log}
 	if w.flagAt <= 0 {
 		w.flagAt = 0.7
 	}

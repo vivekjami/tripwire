@@ -89,6 +89,14 @@ type Decider interface {
 	Decide(d Detection) Decision
 }
 
+// Observer is optionally implemented by a Decider that wants the text of what it just decided about.
+// Observe is called right after Decide for the same detection, with the span's bytes BEFORE any
+// replacement; value is valid only during the call and must not be retained or logged. Lineage uses it
+// to fingerprint values without any other code path ever holding them.
+type Observer interface {
+	Observe(d Detection, value []byte)
+}
+
 // DeciderFunc adapts a function.
 type DeciderFunc func(Detection) Decision
 
@@ -296,6 +304,9 @@ func (s *Stream) drain1(out []byte, final bool) ([]byte, error) {
 			dd := Detection{Class: d.Class, Start: s.base + d.Start, End: s.base + d.End, Conf: d.Conf}
 			out = s.put(out, s.pending[cur:d.Start])
 			dec := s.dec.Decide(dd)
+			if o, ok := s.dec.(Observer); ok {
+				o.Observe(dd, s.pending[d.Start:d.End])
+			}
 			s.Dets = append(s.Dets, dd)
 			switch dec.Action {
 			case Block:

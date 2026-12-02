@@ -33,6 +33,20 @@ type Event struct {
 	Tag     TagEvent
 	Flow    FlowEvent
 	Finding FindingEvent
+	audit   bool // taken the durable path: its id is tracked until the sink commits it
+}
+
+// ID returns the event's id (0 for request events, which carry theirs elsewhere).
+func (e *Event) ID() uint64 {
+	switch e.Kind {
+	case KindTag:
+		return e.Tag.EventID
+	case KindFlow:
+		return e.Flow.EventID
+	case KindFinding:
+		return e.Finding.EventID
+	}
+	return 0
 }
 
 var pool = sync.Pool{New: func() any { return new(Event) }}

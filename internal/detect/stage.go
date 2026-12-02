@@ -161,6 +161,9 @@ func (s *StageStream) drain1(out []byte, final bool) ([]byte, error) {
 		dd := Detection{Class: d.Class, Start: s.base + start, End: s.base + d.End, Conf: d.Conf}
 		out = s.emit(out, s.pending[cur:start])
 		dec := s.dec.Decide(dd)
+		if o, ok := s.dec.(Observer); ok {
+			o.Observe(dd, s.pending[start:d.End])
+		}
 		s.Dets = append(s.Dets, dd)
 		switch dec.Action {
 		case Block:

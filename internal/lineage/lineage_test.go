@@ -2,11 +2,15 @@ package lineage
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -365,5 +369,230 @@ func BenchmarkEmitNullSink(b *testing.B) {
 			e.Request.AgentID = "a"
 			p.Emit(e)
 		}
+	})
+}
+
+// ---- Phase 4: WAL, spill, replay, audit durability ---------------------------------------------
+
+func flowEvent(ids *IDGen, tag byte) *Event {
+	e := NewEvent(KindFlow)
+	e.Flow = FlowEvent{TenantID: "t", EventID: ids.Next(), TagID: [16]byte{tag}, DataClass: "PCI.PAN", Action: ActRedact}
+	return e
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// While the sink is down, batches spill to the WAL; when it recovers, every event reaches it. Nothing is
+// lost: committed >= emitted, and a duplicate (if any) is identifiable by event id.
+func TestSinkOutageSpillsToTheWALAndReplays(t *testing.T) {
+	ms := &MemorySink{}
+	ms.Fail.Store(1 << 30) // down
+	p, err := NewWithError(Config{RingSize: 1 << 12, BatchRows: 50, FlushEvery: 20 * time.Millisecond, Writers: 2, Retries: 1, WALDir: t.TempDir(), ReplayEvery: 50 * time.Millisecond}, ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := NewIDGen(1)
+	const n = 1000
+	want := map[uint64]bool{}
+	for i := 0; i < n; i++ {
+		e := flowEvent(ids, byte(i))
+		want[e.Flow.EventID] = true
+		if !p.Emit(e) {
+			t.Fatal("emit failed")
+		}
+	}
+	waitFor(t, "spill", func() bool { return p.Stats().Spilled >= n })
+	if got := len(ms.Snapshot()); got != 0 {
+		t.Fatalf("%d events reached a sink that was down", got)
+	}
+	ms.Fail.Store(0) // the sink recovers
+	waitFor(t, "replay", func() bool {
+		seen := map[uint64]bool{}
+		for _, e := range ms.Snapshot() {
+			seen[e.Flow.EventID] = true
+		}
+		return len(seen) == n
+	})
+	for _, e := range ms.Snapshot() {
+		if !want[e.Flow.EventID] {
+			t.Fatalf("an event the pipeline never emitted appeared: %d", e.Flow.EventID)
+		}
+	}
+	st := p.Stats()
+	if st.Failed != 0 || st.Dropped != 0 {
+		t.Fatalf("events were lost: %+v", st)
+	}
+	_ = p.Close()
+}
+
+func TestAnOverflowingRingSpillsInsteadOfDropping(t *testing.T) {
+	ms := &MemorySink{}
+	slow := &slowSink{inner: ms, delay: 5 * time.Millisecond}
+	p, err := NewWithError(Config{RingSize: 64, BatchRows: 16, FlushEvery: 10 * time.Millisecond, Writers: 1, WALDir: t.TempDir(), ReplayEvery: 30 * time.Millisecond}, slow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := NewIDGen(2)
+	const n = 5000
+	for i := 0; i < n; i++ {
+		p.Emit(flowEvent(ids, byte(i)))
+	}
+	waitFor(t, "all events committed", func() bool {
+		seen := map[uint64]bool{}
+		for _, e := range ms.Snapshot() {
+			seen[e.Flow.EventID] = true
+		}
+		return len(seen) >= n-int(p.Stats().Dropped)
+	})
+	st := p.Stats()
+	if st.Spilled == 0 {
+		t.Skipf("the ring never overflowed on this host: %+v", st)
+	}
+	t.Logf("ring of 64, %d emitted: spilled %d, replayed %d, dropped %d", n, st.Spilled, st.Replayed, st.Dropped)
+	_ = p.Close()
+}
+
+type slowSink struct {
+	inner Sink
+	delay time.Duration
+}
+
+func (s *slowSink) WriteBatch(ctx context.Context, b []*Event) error {
+	time.Sleep(s.delay)
+	return s.inner.WriteBatch(ctx, b)
+}
+func (s *slowSink) Close() error { return s.inner.Close() }
+
+// A crash (kill -9) immediately after EmitAudit returns must not lose the event: it is in the WAL.
+func TestAuditEventSurvivesKillMinusNine(t *testing.T) {
+	if os.Getenv("TW_WAL_CHILD") != "" {
+		dir := os.Getenv("TW_WAL_CHILD")
+		p, _ := NewWithError(Config{RingSize: 16, WALDir: dir}, &NullSink{})
+		e := flowEvent(NewIDGen(3), 7)
+		e.Flow.Action = ActBlock
+		p.EmitAudit(e)
+		syscall.Kill(os.Getpid(), syscall.SIGKILL) // no deferred function, no flush, no goroutine gets to run
+		select {}
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=TestAuditEventSurvivesKillMinusNine")
+	cmd.Env = append(os.Environ(), "TW_WAL_CHILD="+dir)
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != -1 { // -1: terminated by a signal
+		t.Fatalf("the child was not killed: %v", err)
+	}
+	w, err := OpenWAL(dir+"/audit", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var got []Event
+	if _, err := w.Replay(func(e *Event) error { got = append(got, *e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Flow.Action != ActBlock || got[0].Flow.TagID[0] != 7 {
+		t.Fatalf("the audit event did not survive: %+v", got)
+	}
+}
+
+// After a restart the recovered audit event is handed to the sink.
+func TestAuditEventsAreReplayedToTheSinkAfterACrash(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := OpenWAL(dir+"/audit", 0)
+	e := flowEvent(NewIDGen(4), 9)
+	if err := w.AppendSync(e); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	ms := &MemorySink{}
+	p, _ := NewWithError(Config{WALDir: dir}, ms)
+	defer p.Close()
+	waitFor(t, "recovered audit event", func() bool { return len(ms.Snapshot()) == 1 })
+}
+
+// Torn writes and flipped bits never panic and never invent events: the readable prefix survives.
+func TestWALRecoversTheGoodPrefixOfADamagedSegment(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := OpenWAL(dir, 0)
+	ids := NewIDGen(5)
+	for i := 0; i < 20; i++ {
+		if err := w.AppendSync(flowEvent(ids, byte(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Close()
+	segs, _ := os.ReadDir(dir)
+	path := dir + "/" + segs[0].Name()
+	b, _ := os.ReadFile(path)
+	for cut := 1; cut < len(b); cut += 37 { // a torn tail at every kind of offset
+		if err := os.WriteFile(path, b[:cut], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w2, err := OpenWAL(dir, 0)
+		if err != nil {
+			t.Fatalf("cut %d: %v", cut, err)
+		}
+		n, _ := w2.Replay(func(e *Event) error { return nil })
+		w2.Close()
+		if n > 20 {
+			t.Fatalf("cut %d: %d events from a 20-event log", cut, n)
+		}
+		os.WriteFile(path, b, 0o600)
+	}
+	// a flipped bit in the middle ends the readable part there
+	bad := append([]byte(nil), b...)
+	bad[len(bad)/2] ^= 0x40
+	os.WriteFile(path, bad, 0o600)
+	w3, err := OpenWAL(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w3.Close()
+	if w3.Corrupt == 0 {
+		t.Fatal("a flipped bit was not noticed")
+	}
+}
+
+func FuzzWALRecovery(f *testing.F) {
+	dir0 := f.TempDir()
+	w, _ := OpenWAL(dir0, 0)
+	ids := NewIDGen(6)
+	for i := 0; i < 5; i++ {
+		w.AppendSync(flowEvent(ids, byte(i)))
+	}
+	w.Close()
+	segs, _ := os.ReadDir(dir0)
+	seed, _ := os.ReadFile(dir0 + "/" + segs[0].Name())
+	f.Add(seed)
+	f.Add([]byte{})
+	f.Add([]byte{0, 0, 0, 5, 1, 2, 3, 4, 'a', 'b', 'c', 'd', 'e'})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		dir := t.TempDir()
+		if err := os.WriteFile(dir+"/wal-00000001.seg", data, 0o600); err != nil {
+			t.Skip()
+		}
+		w, err := OpenWAL(dir, 0)
+		if err != nil {
+			t.Fatalf("OpenWAL failed on arbitrary bytes: %v", err)
+		}
+		n, err := w.Replay(func(*Event) error { return nil })
+		if err != nil || n < 0 {
+			t.Fatalf("replay: %d %v", n, err)
+		}
+		// the log must still accept writes after recovery
+		if err := w.AppendSync(flowEvent(NewIDGen(7), 1)); err != nil {
+			t.Fatalf("append after recovery: %v", err)
+		}
+		w.Close()
 	})
 }

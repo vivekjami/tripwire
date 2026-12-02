@@ -106,6 +106,13 @@ type countingDecider struct {
 	ts    *textStream
 }
 
+// Observe passes the value on to the wrapped decider when it wants it.
+func (d countingDecider) Observe(x detect.Detection, value []byte) {
+	if o, ok := d.inner.(detect.Observer); ok {
+		o.Observe(x, value)
+	}
+}
+
 func (d countingDecider) Decide(x detect.Detection) detect.Decision {
 	d.c.stats.Detections++
 	d.c.lastDetect = x.Class
