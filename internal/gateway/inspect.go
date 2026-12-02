@@ -91,7 +91,7 @@ func (s *Server) newInspection() (*inspection, error) {
 	if in.link, err = s.newLinker(in.sess); err != nil {
 		return nil, err
 	}
-	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }, in.stage3, in.sess); err != nil {
+	if in.inj, err = newInjWire(c.Inspect.Injection, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) }, in.stage3, in.sess, s.lin.Emit, s.ids); err != nil {
 		return nil, err
 	}
 	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })

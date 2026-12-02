@@ -1,18 +1,22 @@
 package gateway
 
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/config"
 	"github.com/vivekjami/tripwire/internal/injection"
+	"github.com/vivekjami/tripwire/internal/lineage"
 )
 
 // injWire connects the injection analyzer to the gateway: it analyses what enters the model and what
@@ -26,12 +30,14 @@ type injWire struct {
 	findings *prometheus.CounterVec // layer
 	flags    prometheus.Counter
 	log      func(msg string, kv ...any)
+	emit     func(*lineage.Event) bool // lineage finding events (nil: findings stay in memory and metrics)
+	ids      *lineage.IDGen
 
 	mu   sync.Mutex
 	last []injection.Finding // a small ring for tests and the admin view
 }
 
-func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any), st3 *stage3, sessions injection.SessionState) (*injWire, error) {
+func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, ...any), st3 *stage3, sessions injection.SessionState, emit func(*lineage.Event) bool, ids *lineage.IDGen) (*injWire, error) {
 	fc := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_injection_findings_total", Help: "Injection findings recorded, by the layer that produced the evidence."}, []string{"layer"})
 	for _, l := range []string{"L0", "L1", "L3", "pin_diff"} {
 		fc.WithLabelValues(l)
@@ -70,7 +76,7 @@ func newInjWire(c config.Injection, reg prometheus.Registerer, log func(string, 
 	if err != nil {
 		return nil, err
 	}
-	w := &injWire{an: an, sessions: sessions, flagAt: c.FlagThreshold, reportAt: c.ReportThreshold, findings: fc, flags: fl, log: log}
+	w := &injWire{an: an, sessions: sessions, flagAt: c.FlagThreshold, reportAt: c.ReportThreshold, findings: fc, flags: fl, log: log, emit: emit, ids: ids}
 	if w.flagAt <= 0 {
 		w.flagAt = 0.7
 	}
@@ -104,11 +110,33 @@ func (w *injWire) analyze(text string, src injection.Source, tenant, session str
 	w.last = append(w.last, f)
 	w.mu.Unlock()
 	w.log("injection finding", "stage", strings.Join(f.Detectors, ","), "count", int(res.Score*100), "target", string(src.Kind)+":"+src.Server+"/"+src.Tool)
+	w.emitFinding(f, "injection", tenant, session)
 	if res.Score >= w.flagAt {
 		w.sessions.SetInjectionFlag(tenant, session, f)
 		w.flags.Inc()
 	}
 	return res
+}
+
+// emitFinding writes the finding to the lineage store: provenance without any of the text.
+func (w *injWire) emitFinding(f injection.Finding, class, tenant, session string) {
+	if w.emit == nil {
+		return
+	}
+	src := map[injection.SourceKind]uint8{injection.SrcToolResult: 1, injection.SrcResource: 2, injection.SrcToolDesc: 3, injection.SrcUser: 4, injection.SrcModelOutput: 5}[f.Source.Kind]
+	var fp uint64
+	if b, err := hex.DecodeString(f.ContentFP); err == nil && len(b) >= 8 {
+		fp = binary.BigEndian.Uint64(b)
+	}
+	var call uint64
+	if b, err := hex.DecodeString(f.CallIDHash); err == nil && len(b) >= 8 {
+		call = binary.BigEndian.Uint64(b)
+	}
+	e := lineage.NewEvent(lineage.KindFinding)
+	e.Finding = lineage.FindingEvent{TenantID: tenant, SessionID: lineage.SessionID16(session), TS: time.Now(), EventID: w.ids.Next(), FindingClass: class,
+		Detectors: f.Detectors, Score: uint8(min(f.Score*100, 100)), SourceKind: src, SourceServer: f.Source.Server, SourceTool: f.Source.Tool,
+		SourceCallHash: call, ContentFP: fp}
+	w.emit(e)
 }
 
 // pinFinding records a tool-definition change as evidence of tampering (a rug pull).
@@ -123,6 +151,7 @@ func (w *injWire) pinFinding(server, tool string, changed []string, tenant, sess
 	w.mu.Lock()
 	w.last = append(w.last, f)
 	w.mu.Unlock()
+	w.emitFinding(f, "pin_diff", tenant, session)
 	w.sessions.SetInjectionFlag(tenant, session, f)
 	w.flags.Inc()
 }

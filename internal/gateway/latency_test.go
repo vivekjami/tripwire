@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +68,7 @@ func TestRequestPathAddedLatency(t *testing.T) {
 		c.Lineage.FlushInterval = 50 * time.Millisecond
 		c.Lineage.RingSize = 1 << 18
 		c.Limits.GlobalInflight = 100000
+		cascadeIfAsked(t, c)
 	})
 	rnd := rand.New(rand.NewPCG(1, 2))
 	bodies := make([]string, 256)
@@ -124,6 +127,7 @@ func TestStreamPerEventAddedLatency(t *testing.T) {
 	srv := mock.New(mock.Config{DefaultGap: "const:5ms", DefaultEvents: 64})
 	r, _ := startAPISink(t, sink, srv.Handler(), func(c *config.Config) {
 		c.Lineage.FlushInterval = 50 * time.Millisecond
+		cascadeIfAsked(t, c)
 	})
 	rnd := rand.New(rand.NewPCG(3, 4))
 	var wg sync.WaitGroup
@@ -211,4 +215,20 @@ func histQuantiles(t *testing.T, url, name string) (p50, p99, p999 float64, tota
 		return bs[len(bs)-1].le
 	}
 	return q(.5), q(.99), q(.999), total
+}
+
+// cascadeIfAsked (TW_LAT_CASCADE=1) turns on every Phase 3 and 4 feature that touches the data path, so the
+// same latency tests measure the whole cascade: dictionary, labels, T3 with strict tail hold, decoding,
+// names and addresses, injection defence, and lineage tagging with the session manager.
+func cascadeIfAsked(t *testing.T, c *config.Config) {
+	if os.Getenv("TW_LAT_CASCADE") != "1" {
+		return
+	}
+	key := filepath.Join(t.TempDir(), "master.key")
+	if err := os.WriteFile(key, bytes.Repeat([]byte{4}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.Inspect.Stages = config.Stages{Labels: true, T3: config.T3{Enabled: true, StrictTailHold: true, Decode: true}, PII: config.PII{Names: true, Addresses: true}}
+	c.Inspect.Injection = config.Injection{Enabled: true}
+	c.Lineage.Tagging = config.Tagging{Enabled: true, MasterKeyFile: key}
 }
