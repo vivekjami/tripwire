@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -218,6 +219,7 @@ func TestSidecarKillAndStopChaos(t *testing.T) {
 	}
 	// SIGSTOP: the call must come back at its deadline
 	_ = cmd.Process.Signal(syscall.SIGSTOP)
+	waitStopped(t, cmd.Process.Pid) // SIGSTOP is delivered asynchronously: do not race the call against it
 	t0 := time.Now()
 	if err := call(20 * time.Millisecond); err != ErrDeadline {
 		t.Fatalf("stopped sidecar: %v", err)
@@ -246,4 +248,19 @@ func TestSidecarKillAndStopChaos(t *testing.T) {
 	if err := call(time.Second); err != nil || br.Open() {
 		t.Fatalf("no recovery after restart: err=%v open=%v", err, br.Open())
 	}
+}
+
+// waitStopped waits until the process is in the stopped state (Linux /proc).
+func waitStopped(t *testing.T, pid int) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err == nil {
+			if i := strings.LastIndexByte(string(b), ')'); i >= 0 && i+2 < len(b) && b[i+2] == 'T' {
+				return
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("the sidecar did not stop")
 }
