@@ -149,26 +149,45 @@ func (s *Server) batcher(ctx context.Context, m Model, q chan *job) {
 		}
 		batch := []*job{first}
 		n := len(first.items)
-		if wait := min(s.MaxWait, time.Until(first.deadline)/4); wait > 0 {
-			tm := time.NewTimer(wait)
-		collect:
-			for n < s.MaxBatch {
-				select {
-				case j := <-q:
-					if n+len(j.items) > s.MaxBatch {
-						carry = j
-						break collect
-					}
-					batch = append(batch, j)
-					n += len(j.items)
-				case <-tm.C:
-					break collect
-				case <-ctx.Done():
-					tm.Stop()
-					return
+		// Work-conserving batching: take whatever is already queued without waiting. Only when company is
+		// already there (load) is it worth waiting a little for more, for at most a quarter of the first
+		// request's remaining budget; a lone request goes straight to the model.
+	drain:
+		for n < s.MaxBatch {
+			select {
+			case j := <-q:
+				if n+len(j.items) > s.MaxBatch {
+					carry = j
+					break drain
 				}
+				batch = append(batch, j)
+				n += len(j.items)
+			default:
+				break drain
 			}
-			tm.Stop()
+		}
+		if len(batch) > 1 && carry == nil && n < s.MaxBatch {
+			if wait := min(s.MaxWait, time.Until(first.deadline)/4); wait > 0 {
+				tm := time.NewTimer(wait)
+			collect:
+				for n < s.MaxBatch {
+					select {
+					case j := <-q:
+						if n+len(j.items) > s.MaxBatch {
+							carry = j
+							break collect
+						}
+						batch = append(batch, j)
+						n += len(j.items)
+					case <-tm.C:
+						break collect
+					case <-ctx.Done():
+						tm.Stop()
+						return
+					}
+				}
+				tm.Stop()
+			}
 		}
 		s.run(m, batch, n)
 	}
