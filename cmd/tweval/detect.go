@@ -37,6 +37,7 @@ func runDetect(args []string) int {
 		out     = fs.String("out", "", "write the JSON report here")
 		md      = fs.String("md", "", "write the Markdown report here")
 		cand    = fs.String("candidates", "", "dev only: write scored predictions (JSON lines) for tools/calibrate.py")
+		leaks   = fs.Bool("stream-leaks", false, "also measure T3 stream leaks, with and without strict_tail_hold")
 		boot    = fs.Int("bootstrap", 200, "bootstrap resamples for the confidence intervals")
 		final   = fs.Bool("i-know-this-is-the-final-run", false, "required for -split test: the run is logged")
 		freeze  = fs.Bool("freeze", false, "with -split test: record the split's hash in "+frozenFile+" and stop (a new test split needs a seed bump, logged)")
@@ -98,6 +99,9 @@ func runDetect(args []string) int {
 		}
 	}
 	text := rep.Markdown()
+	if *leaks {
+		text += "\n" + evalset.LeakMarkdown(evalset.StreamLeaks(ex, false, 3), evalset.StreamLeaks(ex, true, 3))
+	}
 	if *md != "" {
 		if err := os.WriteFile(*md, []byte(text), 0o644); err != nil { //nolint:gosec // report file
 			fmt.Fprintln(os.Stderr, "tweval detect:", err)

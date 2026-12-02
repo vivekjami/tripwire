@@ -155,3 +155,30 @@ func FuzzT3Stage(f *testing.F) {
 		t3Run(T3Options{}, text, []int{len(text) / 2})
 	})
 }
+
+// Without strict_tail_hold part of a value may leave before its anchor arrives (a recorded leak), but
+// whatever follows the anchor must never get out, wherever the stream is cut.
+func TestT3NeverLetsTheTailOutWhateverTheCuts(t *testing.T) {
+	values := []struct{ text, tail string }{
+		{"mail jane.doe@example.com now", "example.com"},
+		{"mail x@y.example.co.uk now", "example.co.uk"},
+		{"postgres://admin:S3cr3tPw@db.internal/app", "S3cr3tPw"},
+		{"password=Hunter2!xyz ok", "r2!xyz"},
+		{"aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY end", "EXAMPLEKEY"},
+	}
+	r := rand.New(rand.NewSource(21))
+	for _, v := range values {
+		for iter := 0; iter < 3000; iter++ {
+			var cuts []int
+			for c := 1; c < len(v.text); c++ {
+				if r.Intn(4) == 0 {
+					cuts = append(cuts, c)
+				}
+			}
+			out, _ := t3Run(T3Options{}, v.text, cuts)
+			if strings.Contains(out, v.tail) {
+				t.Fatalf("tail %q leaked with cuts %v: %q", v.tail, cuts, out)
+			}
+		}
+	}
+}

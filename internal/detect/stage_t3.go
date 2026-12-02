@@ -478,7 +478,8 @@ func (t *T3) email(b []byte, off int, final bool, spans *[]Span, hold func(int))
 			}
 			break
 		}
-		open := de == len(b) && !final && de-at-1 < maxDomain
+		// the domain is still open if the window ends inside it, or right after a dot that may be followed by a label
+		open := (de == len(b) || de+1 == len(b) && b[de] == '.') && !final && de-at-1 < maxDomain
 		if open {
 			hold(max(ls, off))
 			continue // the domain may still grow: decide when it ends
