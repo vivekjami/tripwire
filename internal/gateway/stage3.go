@@ -36,6 +36,12 @@ type stage3 struct {
 const verdictCap = 1 << 16
 
 func newStage3(c config.Stage3, reg prometheus.Registerer) (*stage3, error) {
+	calls := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_stage3_total", Help: "Stage-3 consultations by result."}, []string{"result"})
+	degraded := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_stage3_degraded_total", Help: "Uncertain spans settled by on_uncertain because stage 3 could not be consulted, by class."}, []string{"class"})
+	for _, r := range []string{"consulted", "cached", "skipped_budget", "unavailable", "deadline", "overloaded", "error"} {
+		calls.WithLabelValues(r)
+	}
+	reg.MustRegister(calls, degraded)
 	if !c.Enabled {
 		return nil, nil
 	}
@@ -63,10 +69,6 @@ func newStage3(c config.Stage3, reg prometheus.Registerer) (*stage3, error) {
 		degraded: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "tw_stage3_degraded_total", Help: "Uncertain spans settled by on_uncertain because stage 3 could not be consulted, by class."}, []string{"class"}),
 	}
 	s.th.Store(th)
-	for _, r := range []string{"consulted", "cached", "skipped_budget", "unavailable", "deadline", "overloaded", "error"} {
-		s.calls.WithLabelValues(r)
-	}
-	reg.MustRegister(s.calls, s.degraded)
 	return s, nil
 }
 
