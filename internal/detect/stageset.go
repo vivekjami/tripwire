@@ -14,10 +14,16 @@ type StageSet struct {
 	Labels *dict.Automaton
 	// T3 enables the best-effort detectors; nil switches them off.
 	T3 *T3Options
+	// Formats are vendor secret formats loaded from a data file.
+	Formats []Format
+	// Decode finds values hidden in base64 or percent-encoded tokens (holds an open token).
+	Decode bool
 }
 
 // Empty reports that the set adds nothing.
-func (s *StageSet) Empty() bool { return s == nil || s.Dict == nil && s.Labels == nil && s.T3 == nil }
+func (s *StageSet) Empty() bool {
+	return s == nil || s.Dict == nil && s.Labels == nil && s.T3 == nil && !s.Decode && len(s.Formats) == 0
+}
 
 // scanners returns fresh scanner instances in chain order: session literals, dictionary, labels, T3.
 func (s *StageSet) scanners(session *dict.Automaton, sessionClass func(uint32) Class) []StageScanner {
@@ -31,6 +37,12 @@ func (s *StageSet) scanners(session *dict.Automaton, sessionClass func(uint32) C
 		}
 		if s.Labels != nil {
 			out = append(out, &LiteralStage{Auto: s.Labels, ClassOf: func(uint32) Class { return LabelConfidential }, Conf: 90})
+		}
+		if len(s.Formats) > 0 {
+			out = append(out, &FormatScan{Formats: s.Formats})
+		}
+		if s.Decode {
+			out = append(out, &DecodeScan{})
 		}
 		if s.T3 != nil {
 			out = append(out, &T3{Opt: *s.T3})

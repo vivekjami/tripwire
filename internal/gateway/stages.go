@@ -57,7 +57,7 @@ func (r *stageRegistry) publish(tenant string, set *detect.StageSet) {
 
 // buildStages compiles the configured stages. It returns nil when nothing is configured.
 func buildStages(c config.Stages) (*stageRegistry, error) {
-	if len(c.Dictionaries) == 0 && !c.Labels && !c.T3.Enabled {
+	if len(c.Dictionaries) == 0 && !c.Labels && !c.T3.Enabled && !c.T3.Decode && c.FormatsFile == "" {
 		return nil, nil
 	}
 	var labels *dict.Automaton
@@ -73,6 +73,18 @@ func buildStages(c config.Stages) (*stageRegistry, error) {
 		var err error
 		if labels, err = detect.BuildPhraseTable(strings.NewReader(src)); err != nil {
 			return nil, fmt.Errorf("inspect.stages labels: %w", err)
+		}
+	}
+	var formats []detect.Format
+	if c.FormatsFile != "" {
+		f, err := os.Open(c.FormatsFile) //nolint:gosec // operator-supplied path
+		if err != nil {
+			return nil, fmt.Errorf("inspect.stages.formats_file: %w", err)
+		}
+		formats, err = detect.ParseFormats(f)
+		f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("inspect.stages.formats_file %s: %w", c.FormatsFile, err)
 		}
 	}
 	var t3 *detect.T3Options
@@ -137,7 +149,7 @@ func buildStages(c config.Stages) (*stageRegistry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inspect.stages dictionary: %w", err)
 	}
-	r.publish("", &detect.StageSet{Dict: def, Labels: labels, T3: t3})
+	r.publish("", &detect.StageSet{Dict: def, Labels: labels, T3: t3, Decode: c.T3.Decode, Formats: formats})
 	for tenant, terms := range byTenant {
 		if tenant == "" {
 			continue
@@ -149,7 +161,7 @@ func buildStages(c config.Stages) (*stageRegistry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inspect.stages dictionary for tenant %q: %w", tenant, err)
 		}
-		r.publish(tenant, &detect.StageSet{Dict: a, Labels: labels, T3: t3})
+		r.publish(tenant, &detect.StageSet{Dict: a, Labels: labels, T3: t3, Decode: c.T3.Decode, Formats: formats})
 	}
 	return r, nil
 }
@@ -164,7 +176,7 @@ func (s *Server) PublishDictionary(tenant string, a *dict.Automaton) {
 	r := s.insp.stages
 	next := &detect.StageSet{Dict: a}
 	if cur := r.get(tenant); cur != nil {
-		next.Labels, next.T3 = cur.Labels, cur.T3
+		next.Labels, next.T3, next.Decode, next.Formats = cur.Labels, cur.T3, cur.Decode, cur.Formats
 	}
 	r.publish(tenant, next)
 }

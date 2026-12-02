@@ -150,7 +150,9 @@ type Stages struct {
 	// replaces the built-in table; one phrase per line.
 	Labels     bool   `yaml:"labels"`
 	LabelsFile string `yaml:"labels_file"`
-	T3         T3     `yaml:"t3"`
+	// FormatsFile lists vendor secret formats (CLASS prefix charset min max [conf] per line).
+	FormatsFile string `yaml:"formats_file"`
+	T3          T3     `yaml:"t3"`
 }
 
 // Dictionary is one term list.
@@ -171,6 +173,9 @@ type T3 struct {
 	// its '@' arrives in a later event; it costs up to one word of added latency. Without it the part
 	// already emitted is a recorded stream leak.
 	StrictTailHold bool `yaml:"strict_tail_hold"`
+	// Decode also finds values hidden in base64 or percent-encoded tokens (depth 2, 4 KiB). An open
+	// token is held until it ends, so enable it where one word of added latency is acceptable.
+	Decode bool `yaml:"decode"`
 	// Disable switches single detectors off: email, phone, url_cred, generic_secret, in_pan.
 	Disable []string `yaml:"disable"`
 }

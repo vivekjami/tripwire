@@ -220,6 +220,9 @@
               },
               "type": "array"
             },
+            "formats_file": {
+              "type": "string"
+            },
             "labels": {
               "type": "boolean"
             },
@@ -229,6 +232,9 @@
             "t3": {
               "additionalProperties": false,
               "properties": {
+                "decode": {
+                  "type": "boolean"
+                },
                 "disable": {
                   "items": {
                     "type": "string"
