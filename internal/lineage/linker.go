@@ -86,6 +86,9 @@ type Linker struct {
 	// OnAudit, when set, receives flow events whose action was block or require_approval: they take the
 	// durable path (WP4.4) instead of the best-effort one.
 	OnAudit func(*Event) bool
+	// OnLiteral, when set, is told about every value that becomes a new tag, with its text: the gateway uses it to
+	// remember chosen classes as session literals. The text exists only for the duration of the call.
+	OnLiteral func(c Ctx, class string, raw []byte)
 }
 
 func (l *Linker) now() time.Time {
@@ -127,6 +130,9 @@ func (l *Linker) ObserveSource(c Ctx, src SourceInfo, class string, conf uint8, 
 		DataClass: class, SourceKind: src.Kind, SourceServer: src.Server, SourceTool: src.Tool, SourceCallHash: info.CallHash, SourceRefHash: hash64(src.ResourceRef),
 		AgentID: c.Agent, Confidence: conf, TraceID: c.TraceID}
 	l.Emit(e)
+	if l.OnLiteral != nil {
+		l.OnLiteral(c, class, raw)
+	}
 }
 
 // ObserveSink records that a value of class is leaving toward a sink. If the session has seen the value

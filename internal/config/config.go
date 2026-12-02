@@ -266,22 +266,25 @@ type Lineage struct {
 	Writers       int           `yaml:"writers"`
 	// WALDir enables the write-ahead log: audit-critical events are made durable before the call returns, and
 	// batches the sink would not take (or events that find the ring full) are spilled there and replayed.
-	WALDir          string     `yaml:\"wal_dir\"`
-	WALSegmentBytes int64      `yaml:\"wal_segment_bytes\"` // default 64 MiB
+	WALDir          string     `yaml:"wal_dir"`
+	WALSegmentBytes int64      `yaml:"wal_segment_bytes"` // default 64 MiB
 	ClickHouse      ClickHouse `yaml:"clickhouse"`
 	// Tagging fingerprints sensitive values at sources and sinks and emits tag and flow events.
-	Tagging Tagging `yaml:\"tagging\"`
+	Tagging Tagging `yaml:"tagging"`
 }
 
 // Tagging configures lineage tagging.
 type Tagging struct {
-	Enabled bool `yaml:\"enabled\"`
+	Enabled bool `yaml:"enabled"`
 	// MasterKeyFile holds at least 32 random bytes (raw, or 64+ hex characters); the fingerprint keys derive from it.
-	MasterKeyFile string `yaml:\"master_key_file\"`
+	MasterKeyFile string `yaml:"master_key_file"`
 	// KeyringFile stores the per-tenant key epochs (salts). Retiring an epoch is cryptographic erasure.
-	KeyringFile string `yaml:\"keyring_file\"`
+	KeyringFile string `yaml:"keyring_file"`
 	// Linkability is tenant (the same value gets the same tag in every session, the default) or session.
-	Linkability string `yaml:\"linkability\"`
+	Linkability string `yaml:"linkability"`
+	// SessionLiterals lists classes whose values are remembered in memory, for the session's life, and matched in
+	// later text of the same session (tier T2). The values are never stored anywhere else; the default is none.
+	SessionLiterals []string `yaml:"session_literals"`
 }
 
 // ClickHouse is the native-protocol endpoint of the lineage store.

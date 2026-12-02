@@ -266,6 +266,7 @@ func (in *inspection) inspectData(body []byte, snap *policy.Snapshot, a *auth.Ag
 		Tenant: a.Tenant, Ver: snap.Version, Cache: in.cache, MaxMatches: in.maxMatches,
 		Decider: in.decider(snap, a, dir, dest, rec), Leaves: ad.leaves, ZeroNumbers: ad.zeroNumbers,
 		Stages: in.stages.get(a.Tenant), Resolver: resolverOrNil(in.stage3),
+		SessionLits: in.sessionLits(a, rec), SessionClass: sessionClass,
 	})
 	in.cacheOps.WithLabelValues("hit").Add(float64(res.Hits))
 	in.cacheOps.WithLabelValues("miss").Add(float64(res.Scanned))

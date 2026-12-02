@@ -478,6 +478,36 @@
         "sink": {
           "type": "string"
         },
+        "tagging": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "keyring_file": {
+              "type": "string"
+            },
+            "linkability": {
+              "type": "string"
+            },
+            "master_key_file": {
+              "type": "string"
+            },
+            "session_literals": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "wal_dir": {
+          "type": "string"
+        },
+        "wal_segment_bytes": {
+          "type": "integer"
+        },
         "writers": {
           "type": "integer"
         }

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vivekjami/tripwire/internal/dict"
 	"github.com/vivekjami/tripwire/internal/injection"
 )
 
@@ -68,7 +69,8 @@ type sess struct {
 	dests      map[string]bool
 	tags       map[[16]byte]TagInfo
 	tagOrder   [][16]byte
-	chainLen   int // messages in the longest history chain registered for this session
+	lits       *dict.SessionSet // values seen in this session that stream text is matched against (in memory only)
+	chainLen   int              // messages in the longest history chain registered for this session
 	bytes      int64
 	prev, next *sess // LRU list
 }
@@ -507,4 +509,35 @@ func (m *Manager) Sweep() int {
 		sh.mu.Unlock()
 	}
 	return n
+}
+
+// MaxLiteralsPerSession bounds the values a session remembers for matching (the small-set trie of the plan
+// is the dense form of the same automaton).
+const MaxLiteralsPerSession = 256
+
+// AddLiteral remembers a value (in memory, for the session's life) so that later text in the same session is
+// matched against it: a value the session has seen enter is recognised again whatever shape it takes. id is
+// reported back with a match. The value is never written anywhere else.
+func (m *Manager) AddLiteral(tenant, id string, termID uint32, text string) {
+	if len(text) < 4 || len(text) > dict.MaxTermLen {
+		return
+	}
+	m.with(tenant, id, true, func(sh *shard, s *sess) {
+		if s.lits == nil {
+			s.lits = dict.NewSessionSet(MaxLiteralsPerSession, dict.Options{Fold: true, WordBound: true})
+			s.grow(sh, 4096)
+		}
+		_, _ = s.lits.Add(dict.Term{Text: text, ID: termID})
+	})
+}
+
+// Literals returns the session's current literal automaton, or nil.
+func (m *Manager) Literals(tenant, id string) *dict.Automaton {
+	var a *dict.Automaton
+	m.with(tenant, id, false, func(_ *shard, s *sess) {
+		if s.lits != nil {
+			a = s.lits.Automaton()
+		}
+	})
+	return a
 }

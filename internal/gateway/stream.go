@@ -160,10 +160,12 @@ func (a *chatAPI) stream(w http.ResponseWriter, r *http.Request, ag *auth.Agent,
 			Mode:   in.mode, MaxMatches: in.maxMatches, MaxHold: in.maxHold,
 			NewDecider: func(inspect.Kind) detect.Decider { return in.decider(snap, ag, policy.FromModel, dest, p.rec) },
 			NewStages: func(inspect.Kind) *detect.StageStream {
-				if set := in.stages.get(ag.Tenant); !set.Empty() {
-					return set.Chain(nil, nil, nil)
+				set := in.stages.get(ag.Tenant)
+				lits := in.sessionLits(ag, p.rec)
+				if set.Empty() && lits == nil {
+					return nil
 				}
-				return nil
+				return set.Chain(nil, lits, sessionClass)
 			},
 			OnLeak: func(c detect.Class, _ int) { in.leaks.WithLabelValues(c.String()).Inc() },
 			ToolAllowed: func(name string) bool {

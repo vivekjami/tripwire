@@ -8,6 +8,7 @@ import (
 
 	"github.com/vivekjami/tripwire/internal/auth"
 	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/dict"
 	"github.com/vivekjami/tripwire/internal/lineage"
 	"github.com/vivekjami/tripwire/internal/policy"
 	"github.com/vivekjami/tripwire/internal/session"
@@ -36,7 +37,23 @@ func (s *Server) newLinker(sess *session.Manager) (*lineage.Linker, error) {
 	if c.Linkability == "session" {
 		mode = lineage.LinkSession
 	}
-	return &lineage.Linker{Tagger: &lineage.Tagger{Keys: kr, Default: mode}, Sessions: sess, IDs: s.ids, Emit: s.lin.Emit, OnAudit: s.lin.EmitAudit}, nil
+	l := &lineage.Linker{Tagger: &lineage.Tagger{Keys: kr, Default: mode}, Sessions: sess, IDs: s.ids, Emit: s.lin.Emit, OnAudit: s.lin.EmitAudit}
+	if len(c.SessionLiterals) > 0 {
+		classes := map[string]detect.Class{}
+		for _, name := range c.SessionLiterals {
+			cl, ok := detect.ClassByName(name)
+			if !ok {
+				return nil, fmt.Errorf("lineage.tagging.session_literals: unknown class %q", name)
+			}
+			classes[name] = cl
+		}
+		l.OnLiteral = func(ctx lineage.Ctx, class string, raw []byte) {
+			if cl, ok := classes[class]; ok {
+				sess.AddLiteral(ctx.Tenant, ctx.Session, uint32(cl), string(raw))
+			}
+		}
+	}
+	return l, nil
 }
 
 // linkObserver returns the per-document observer: it turns each detection into a tag (the value entered
@@ -94,4 +111,18 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func sessionClass(id uint32) detect.Class { return detect.Class(id) }
+
+// sessionLits returns the automaton of values the session has seen, when session literals are configured.
+func (in *inspection) sessionLits(a *auth.Agent, rec *decisionLog) *dict.Automaton {
+	if in.link == nil || in.link.OnLiteral == nil {
+		return nil
+	}
+	sess := rec.session
+	if sess == "" {
+		sess = "agent:" + a.ID
+	}
+	return in.sess.Literals(a.Tenant, sess)
 }

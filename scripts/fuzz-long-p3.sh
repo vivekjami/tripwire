@@ -11,6 +11,7 @@ targets=(
   "./internal/detect FuzzDecodeStage"
   "./internal/detect FuzzLiteralStage"
   "./internal/detect FuzzPIIStage"
+  "./internal/detect FuzzNormalizer"
   "./internal/dict FuzzDictState"
   "./internal/sidecar FuzzSidecarProtocol"
 )

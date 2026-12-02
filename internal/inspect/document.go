@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/vivekjami/tripwire/internal/detect"
+	"github.com/vivekjami/tripwire/internal/dict"
 	"github.com/vivekjami/tripwire/internal/jsonscan"
 )
 
@@ -37,6 +38,10 @@ type DocParams struct {
 	// Resolver, when set, runs after detection (and after the cache): stage 3 may confirm or drop
 	// uncertain spans. Its result is never cached.
 	Resolver Resolver
+	// SessionLits is the automaton of values this session has seen (tier T2); SessionClass maps its term ids
+	// to classes. When set the detection cache is bypassed: the cache key does not cover session state.
+	SessionLits  *dict.Automaton
+	SessionClass func(id uint32) detect.Class
 }
 
 // Resolver settles uncertain detections (stage 3).
@@ -254,7 +259,7 @@ func (d *Doc) value(doc []byte, p DocParams, res *DocResult, it item) bool {
 // lookup returns the detections of text, via the cache when it applies.
 func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]detect.Detection, bool) {
 	var key Key
-	useCache := p.Cache != nil && len(text) >= MinCacheText
+	useCache := p.Cache != nil && len(text) >= MinCacheText && p.SessionLits == nil
 	if useCache {
 		key = p.Cache.KeyFor(p.Tenant, stageVer(p), kind, text)
 		if dets, ok := p.Cache.Get(key); ok {
@@ -268,7 +273,10 @@ func (d *Doc) lookup(p DocParams, kind uint8, text []byte, res *DocResult) ([]de
 	}
 	res.Scanned++
 	res.ScannedBytes += len(text)
-	if p.Stages != d.stages {
+	if p.SessionLits != nil {
+		d.stages = nil // rebuilt next time: the literals are per session
+		d.det.Stages = append(p.Stages.Scanners(), &detect.LiteralStage{Auto: p.SessionLits, ClassOf: p.SessionClass, Conf: 95})
+	} else if p.Stages != d.stages || d.stages == nil && len(d.det.Stages) > 0 {
 		d.stages = p.Stages
 		d.det.Stages = p.Stages.Scanners() // nil-safe: a nil set yields no scanners
 	}
