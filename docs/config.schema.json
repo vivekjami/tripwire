@@ -321,6 +321,21 @@
             "labels_file": {
               "type": "string"
             },
+            "pii": {
+              "additionalProperties": false,
+              "properties": {
+                "addresses": {
+                  "type": "boolean"
+                },
+                "gazetteer_file": {
+                  "type": "string"
+                },
+                "names": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
             "t3": {
               "additionalProperties": false,
               "properties": {

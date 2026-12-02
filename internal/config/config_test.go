@@ -157,3 +157,43 @@ func TestExampleConfigParses(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every Phase 3 configuration key reaches its field (a mistyped struct tag would silently read a default).
+func TestPhase3ConfigKeysAreRead(t *testing.T) {
+	src := `version: "` + SchemaVersion + `"
+inspect:
+  stages:
+    labels: true
+    labels_file: l.txt
+    formats_file: f.txt
+    dictionaries: [{name: n, tenant: acme, file: d.txt, terms: [x], fold: false, word_bound: false}]
+    t3: {enabled: true, strict_tail_hold: true, decode: true, disable: [phone]}
+    pii: {names: true, addresses: true, gazetteer_file: g.txt}
+  stage3: {enabled: true, socket: /s, thresholds_file: t.json, budget: 5ms, breaker_failures: 3, breaker_cooldown: 1s}
+  vault: {enabled: true, master_key_file: k, ttl: 2h, max_per_session: 7}
+  approvals: {enabled: true, pending_ttl: 1m, grant_ttl: 2m, webhook: "http://h/x", approvers: [{name: a, token_sha256: abc}]}
+  injection: {enabled: true, signatures_file: s.txt, allowed_hosts: [h], flag_threshold: 0.8, report_threshold: 0.4, fingerprint_key_file: fp}
+`
+	c, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := c.Inspect
+	if !i.Stages.Labels || i.Stages.LabelsFile != "l.txt" || i.Stages.FormatsFile != "f.txt" || len(i.Stages.Dictionaries) != 1 || i.Stages.Dictionaries[0].Tenant != "acme" ||
+		i.Stages.Dictionaries[0].Fold == nil || *i.Stages.Dictionaries[0].Fold || !i.Stages.T3.Enabled || !i.Stages.T3.StrictTailHold || !i.Stages.T3.Decode || i.Stages.T3.Disable[0] != "phone" ||
+		!i.Stages.PII.Names || !i.Stages.PII.Addresses || i.Stages.PII.GazetteerFile != "g.txt" {
+		t.Errorf("stages not read: %+v", i.Stages)
+	}
+	if !i.Stage3.Enabled || i.Stage3.Socket != "/s" || i.Stage3.ThresholdsFile != "t.json" || i.Stage3.Budget.Milliseconds() != 5 || i.Stage3.BreakerFailures != 3 || i.Stage3.BreakerCooldown.Seconds() != 1 {
+		t.Errorf("stage3 not read: %+v", i.Stage3)
+	}
+	if !i.Vault.Enabled || i.Vault.MasterKeyFile != "k" || i.Vault.TTL.Hours() != 2 || i.Vault.MaxPerSession != 7 {
+		t.Errorf("vault not read: %+v", i.Vault)
+	}
+	if !i.Approvals.Enabled || i.Approvals.PendingTTL.Minutes() != 1 || i.Approvals.GrantTTL.Minutes() != 2 || i.Approvals.Webhook != "http://h/x" || len(i.Approvals.Approvers) != 1 || i.Approvals.Approvers[0].TokenSHA256 != "abc" {
+		t.Errorf("approvals not read: %+v", i.Approvals)
+	}
+	if !i.Injection.Enabled || i.Injection.SignaturesFile != "s.txt" || len(i.Injection.AllowedHosts) != 1 || i.Injection.FlagThreshold != 0.8 || i.Injection.ReportThreshold != 0.4 || i.Injection.FingerprintKeyFile != "fp" {
+		t.Errorf("injection not read: %+v", i.Injection)
+	}
+}

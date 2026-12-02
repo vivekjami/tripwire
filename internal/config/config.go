@@ -219,14 +219,14 @@ type Stages struct {
 	T3          T3     `yaml:"t3"`
 	// PII finds names (after a title) and street addresses from context cues; GazetteerFile adds a
 	// list of known given names and surnames (one per line; none ships with Tripwire).
-	PII PII `yaml:\"pii\"`
+	PII PII `yaml:"pii"`
 }
 
 // PII configures the name and address heuristics.
 type PII struct {
-	Names         bool   `yaml:\"names\"`
-	Addresses     bool   `yaml:\"addresses\"`
-	GazetteerFile string `yaml:\"gazetteer_file\"`
+	Names         bool   `yaml:"names"`
+	Addresses     bool   `yaml:"addresses"`
+	GazetteerFile string `yaml:"gazetteer_file"`
 }
 
 // Dictionary is one term list.
