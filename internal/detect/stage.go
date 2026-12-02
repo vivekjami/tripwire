@@ -41,7 +41,9 @@ type StageStream struct {
 	pending []byte
 	base    int
 	ctx     []byte // the last <= stagePrefix consumed bytes
+	scratch []byte
 
+	next    *StageStream // optional later stage
 	blocked bool
 	// Dets are final detections with offsets into the stage's input text.
 	Dets []Detection
@@ -56,8 +58,30 @@ func NewStageStream(sc StageScanner, dec Decider) *StageStream {
 	return &StageStream{sc: sc, dec: dec}
 }
 
-// Reset prepares the stage for a new text.
+// Then makes n the stage that receives this stage's output and returns n, so stages chain:
+// head.Then(b).Then(c).
+func (s *StageStream) Then(n *StageStream) *StageStream { s.next = n; return n }
+
+// emit passes released bytes on to the next stage, or appends them.
+func (s *StageStream) emit(out, p []byte) []byte {
+	if len(p) == 0 {
+		return out
+	}
+	if s.next == nil {
+		return append(out, p...)
+	}
+	out, err := s.next.Feed(p, out)
+	if err != nil {
+		s.blocked = true
+	}
+	return out
+}
+
+// Reset prepares the stage (and the stages after it) for a new text.
 func (s *StageStream) Reset(dec Decider) {
+	if s.next != nil {
+		s.next.Reset(s.next.dec)
+	}
 	s.dec = dec
 	s.pending, s.ctx, s.Dets, s.Leaks = s.pending[:0], s.ctx[:0], s.Dets[:0], s.Leaks[:0]
 	s.base, s.blocked, s.HeldMax = 0, false, 0
@@ -80,14 +104,41 @@ func (s *StageStream) Flush(out []byte) ([]byte, error) {
 	if s.blocked {
 		return out, ErrBlocked
 	}
-	return s.drain(out, true)
+	out, err := s.drain(out, true)
+	if err != nil {
+		return out, err
+	}
+	if s.next != nil {
+		return s.next.Flush(out)
+	}
+	return out, nil
 }
 
 // Release is the max-hold timer: held bytes are decided as if the text ended here, but the stream
 // goes on. A T2 literal still partly received is released as it stands (AMD-040).
-func (s *StageStream) Release(out []byte) ([]byte, error) { return s.Flush(out) }
+func (s *StageStream) Release(out []byte) ([]byte, error) {
+	if s.blocked {
+		return out, ErrBlocked
+	}
+	out, err := s.drain(out, true)
+	if err != nil {
+		return out, err
+	}
+	if s.next != nil {
+		return s.next.Release(out)
+	}
+	return out, nil
+}
 
 func (s *StageStream) drain(out []byte, final bool) ([]byte, error) {
+	out, err := s.drain1(out, final)
+	if err == nil && s.blocked {
+		err = ErrBlocked
+	}
+	return out, err
+}
+
+func (s *StageStream) drain1(out []byte, final bool) ([]byte, error) {
 	if len(s.pending) == 0 {
 		return out, nil
 	}
@@ -108,7 +159,7 @@ func (s *StageStream) drain(out []byte, final bool) ([]byte, error) {
 			continue // scanner contract violation: ignore rather than corrupt the text
 		}
 		dd := Detection{Class: d.Class, Start: s.base + start, End: s.base + d.End, Conf: d.Conf}
-		out = append(out, s.pending[cur:start]...)
+		out = s.emit(out, s.pending[cur:start])
 		dec := s.dec.Decide(dd)
 		s.Dets = append(s.Dets, dd)
 		switch dec.Action {
@@ -118,17 +169,18 @@ func (s *StageStream) drain(out []byte, final bool) ([]byte, error) {
 			return out, ErrBlocked
 		case Redact:
 			if dec.Replacement != nil {
-				out = append(out, dec.Replacement...)
+				out = s.emit(out, dec.Replacement)
 			} else {
-				out = RenderReplacement(out, d.Class, dec.Style, s.pending[start:d.End])
+				s.scratch = RenderReplacement(s.scratch[:0], d.Class, dec.Style, s.pending[start:d.End])
+				out = s.emit(out, s.scratch)
 			}
 		default:
-			out = append(out, s.pending[start:d.End]...)
+			out = s.emit(out, s.pending[start:d.End])
 		}
 		cur = d.End
 	}
 	if cur < safe {
-		out = append(out, s.pending[cur:safe]...)
+		out = s.emit(out, s.pending[cur:safe])
 	}
 	s.ctx = append(s.ctx, s.pending[:safe]...)
 	if len(s.ctx) > stagePrefix {
