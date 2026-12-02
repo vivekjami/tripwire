@@ -28,6 +28,7 @@ const (
 	maxCredAuth = 256
 	maxSecret   = 1024
 	maxPhone    = 24
+	maxGap      = 8 // longest run of blanks or quotes between a keyword, its operator and its value
 )
 
 // Scan implements StageScanner.
@@ -193,8 +194,14 @@ func (t *T3) keywordSecrets(b []byte, off int, final bool, spans *[]Span, hold f
 		if b[k] == ':' && v < len(b) && b[v] == '/' { // "://" is a URL, not an assignment
 			continue
 		}
-		for v < len(b) && (b[v] == ' ' || b[v] == '\t') {
+		// at most maxGap blanks between the operator and the value (and, below, between the keyword and
+		// the operator): the whole rule must fit the 64 bytes of context a window is given, or a text and
+		// its fragments would be read differently
+		for n := 0; v < len(b) && (b[v] == ' ' || b[v] == '\t') && n < maxGap; n++ {
 			v++
+		}
+		if v < len(b) && (b[v] == ' ' || b[v] == '\t') {
+			continue
 		}
 		if v < len(b) && (b[v] == '"' || b[v] == '\'') {
 			v++
@@ -235,7 +242,7 @@ func isValueEnd(c byte) bool {
 // "strong", "weak", "aws" or "".
 func keywordBefore(b []byte, k int) string {
 	e := k
-	for e > 0 && (b[e-1] == ' ' || b[e-1] == '\t' || b[e-1] == '"' || b[e-1] == '\'') {
+	for n := 0; e > 0 && (b[e-1] == ' ' || b[e-1] == '\t' || b[e-1] == '"' || b[e-1] == '\'') && n < maxGap; n++ {
 		e--
 	}
 	for _, w := range []string{"aws_secret_access_key", "aws_secret_key", "secret_access_key", "aws_secret"} {

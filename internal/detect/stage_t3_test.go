@@ -182,3 +182,22 @@ func TestT3NeverLetsTheTailOutWhateverTheCuts(t *testing.T) {
 		}
 	}
 }
+
+// Found by FuzzT3Stage: a keyword followed by a long run of blanks before its operator was recognised in a
+// whole text but not in fragments (the context window is 64 bytes). The gap is bounded, so both agree.
+func TestT3KeywordGapIsBoundedSoSplitsAgree(t *testing.T) {
+	text := "pwd" + strings.Repeat(" ", 100) + "=0000A0 "
+	want, _ := t3Run(T3Options{StrictTailHold: true}, text, nil)
+	for c := 1; c < len(text); c++ {
+		if got, _ := t3Run(T3Options{StrictTailHold: true}, text, []int{c}); got != want {
+			t.Fatalf("cut %d changed the output:\n got %q\nwant %q", c, got, want)
+		}
+	}
+	if strings.Contains(want, "[REDACTED") {
+		t.Fatalf("a keyword 100 blanks away from its value was treated as a context: %q", want)
+	}
+	near := "pwd   =0000A0 "
+	if out, _ := t3Run(T3Options{StrictTailHold: true}, near, nil); !strings.Contains(out, "[REDACTED:SECRET.GENERIC]") {
+		t.Fatalf("a near keyword stopped working: %q", out)
+	}
+}
