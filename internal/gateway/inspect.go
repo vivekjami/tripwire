@@ -36,6 +36,7 @@ type inspection struct {
 	stages     *stageRegistry         // nil when no stage is configured
 	stage3     *stage3                // nil when stage 3 is off
 	vault      *vault.Vault           // nil without a vault
+	appr       *approvalSvc           // nil when approvals are off
 	detok      *prometheus.CounterVec // result
 	leaks      *prometheus.CounterVec // class
 
@@ -78,6 +79,7 @@ func (s *Server) newInspection() (*inspection, error) {
 	if in.stage3, err = newStage3(c.Inspect.Stage3, m); err != nil {
 		return nil, err
 	}
+	in.appr = newApprovals(c.Inspect.Approvals, m, func(msg string, kv ...any) { s.log.Info(msg, kv...) })
 	if in.vault, err = newVault(c.Inspect.Vault, m); err != nil {
 		return nil, err
 	}

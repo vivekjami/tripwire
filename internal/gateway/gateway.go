@@ -259,7 +259,7 @@ func (s *Server) Serve(ctx context.Context, data, admin net.Listener) error {
 		srv.Protocols.SetHTTP1(true)
 		srv.Protocols.SetUnencryptedHTTP2(s.cfg.Listen.H2C)
 	}
-	adm := &http.Server{Handler: obs.AdminHandler(s.opt.Metrics, s.Ready), ReadHeaderTimeout: 5 * time.Second}
+	adm := &http.Server{Handler: s.adminHandler(obs.AdminHandler(s.opt.Metrics, s.Ready)), ReadHeaderTimeout: 5 * time.Second}
 
 	errc := make(chan error, 2)
 	go func() {

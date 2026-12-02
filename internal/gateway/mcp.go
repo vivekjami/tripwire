@@ -301,6 +301,19 @@ func (a *mcpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			st.nDetect += uint16(min(dr.res.Stats.Detections, 65535))
 			st.nActions += uint16(min(dr.res.Stats.Redactions+dr.res.Stats.Blocks, 65535))
 		}
+		if v := dr.res.Verdict; v.Blocked && v.Approval && msg.Method == "tools/call" && in.appr != nil {
+			// require_approval: a valid grant lets this exact call through once; otherwise a request is opened.
+			if a.approval(w, r, ag, in.appr, snap.Version, name, rev, msg, v, rec.blockRule) != approvalGranted {
+				in.blocks.WithLabelValues("request", v.Reason.String()).Inc()
+				return
+			}
+			rec = decisionLog{session: rec.session, approved: true}
+			dr, err = in.inspectData(body, snap, ag, policy.ToTool, dest, &rec, appData{leaves: mcpAppData(body, a.lim)})
+			if err != nil {
+				a.refuse(w, r, rev, http.StatusBadRequest, msg.ID, mcp.CodeParse, "invalid JSON", "protocol")
+				return
+			}
+		}
 		if v := dr.res.Verdict; v.Blocked {
 			in.blocks.WithLabelValues("request", v.Reason.String()).Inc()
 			a.blockedReq(w, rev, msg.ID, v, rec.blockRule)

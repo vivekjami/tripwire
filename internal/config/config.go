@@ -143,6 +143,26 @@ type Inspect struct {
 	Stage3 Stage3 `yaml:"stage3"`
 	// Vault enables the tokenization vault behind the tokenize policy action.
 	Vault Vault `yaml:"vault"`
+	// Approvals enables the require_approval action (retry_with_grant). Without it the action denies.
+	Approvals Approvals `yaml:"approvals"`
+}
+
+// Approvals configures the approvals service and its admin API.
+type Approvals struct {
+	Enabled    bool          `yaml:"enabled"`
+	PendingTTL time.Duration `yaml:"pending_ttl"` // how long a request waits for a human (default 15m)
+	GrantTTL   time.Duration `yaml:"grant_ttl"`   // how long an approval stays usable (default 5m)
+	// Webhook, when set, receives a JSON event for every request and decision (POST, 2 s timeout).
+	Webhook string `yaml:"webhook"`
+	// Approvers may use the approvals API on the admin plane. A bearer token is accepted when its
+	// SHA-256 (hex) equals token_sha256.
+	Approvers []Approver `yaml:"approvers"`
+}
+
+// Approver is a person who may approve or deny requests.
+type Approver struct {
+	Name        string `yaml:"name"`
+	TokenSHA256 string `yaml:"token_sha256"`
 }
 
 // Vault configures the in-process tokenization vault. Without it a tokenize rule redacts.

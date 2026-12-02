@@ -41,6 +41,7 @@ not metric labels: per-agent numbers live in the lineage ledger).
 | tw_tokens_issued_total | counter | | tokens issued |
 | tw_tokens_revealed_total | counter | | tokens replaced by their real value at tool egress |
 | tw_detokenize_total | counter | result | tokens found in tool-call arguments: revealed or denied (tool not cleared for the class) |
+| tw_approval_events_total | counter | event | approval requests and decisions: requested, approved, denied, consumed, rejected, webhook_error |
 | tw_stream_leaks_total | counter | class | best-effort (T3) values that had already been emitted in part when they were recognised |
 | tw_inspection_blocks_total | counter | stage (request, response, stream), reason (policy, tool_not_allowed, too_many_matches, bad_event) | requests or streams stopped by inspection |
 | tw_inspect_cache_total | counter | result (hit, miss) | message-detection cache lookups (per string) |

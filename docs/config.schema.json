@@ -173,6 +173,43 @@
     "inspect": {
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "additionalProperties": false,
+          "properties": {
+            "approvers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "token_sha256": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "grant_ttl": {
+              "description": "Go duration, e.g. 5s",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+              "type": "string"
+            },
+            "pending_ttl": {
+              "description": "Go duration, e.g. 5s",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)$",
+              "type": "string"
+            },
+            "webhook": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "cache_bytes": {
           "type": "integer"
         },
